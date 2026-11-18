@@ -1,4 +1,4 @@
-# Neno Courier Operations
+# Brian Mwangi Courier Operations
 
 A Next.js operations workspace for shipment management, pickup-station activity, waybill tracking, notifications, and analytics.
 

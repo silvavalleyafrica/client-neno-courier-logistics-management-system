@@ -34,6 +34,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import Image from "next/image";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
 type Status =
@@ -84,125 +85,126 @@ type Notice = {
 
 const initialShipments: Shipment[] = [
   {
-    id: "NNC-2025-08421",
-    sender: "Amara Okafor",
-    recipient: "Daniel Mbeki",
-    from: "Lagos",
-    to: "Accra",
+    id: "MWG-2025-08421",
+    sender: "Amina Hassan",
+    recipient: "Peter Kamau",
+    from: "Nairobi",
+    to: "Mombasa",
     service: "Express",
     status: "In transit",
     date: "Today, 10:42 AM",
-    amount: 48.5,
-    station: "Accra Central",
+    amount: 4850,
+    station: "Mombasa Island",
     events: [
-      { status: "In transit", detail: "Departed Lagos hub", location: "Lagos, Nigeria", time: "Today, 10:42 AM" },
-      { status: "Processed", detail: "Shipment scanned and sorted", location: "Lagos, Nigeria", time: "Today, 8:16 AM" },
-      { status: "Shipment created", detail: "Package accepted at origin", location: "Lagos, Nigeria", time: "Yesterday, 4:32 PM" },
+      { status: "In transit", detail: "Departed Nairobi hub", location: "Nairobi, Kenya", time: "Today, 10:42 AM" },
+      { status: "Processed", detail: "Shipment scanned and sorted", location: "Nairobi, Kenya", time: "Today, 8:16 AM" },
+      { status: "Shipment created", detail: "Package accepted at origin", location: "Nairobi, Kenya", time: "Yesterday, 4:32 PM" },
     ],
   },
   {
-    id: "NNC-2025-08420",
-    sender: "Kofi Mensah",
-    recipient: "Grace Adebayo",
-    from: "Accra",
-    to: "Lagos",
+    id: "MWG-2025-08420",
+    sender: "Brian Mwangi",
+    recipient: "Wanjiku Njeri",
+    from: "Mombasa",
+    to: "Nairobi",
     service: "Standard",
     status: "At pickup station",
     date: "Today, 9:18 AM",
-    amount: 32,
-    station: "Lagos Island",
+    amount: 3200,
+    station: "Nairobi CBD",
     events: [
-      { status: "At pickup station", detail: "Ready for collection — recipient notified", location: "Lagos Island, Nigeria", time: "Today, 9:18 AM" },
-      { status: "In transit", detail: "Arrived at Lagos destination hub", location: "Lagos, Nigeria", time: "Yesterday, 6:20 PM" },
-      { status: "Shipment created", detail: "Package accepted at origin", location: "Accra, Ghana", time: "Yesterday, 8:10 AM" },
+      { status: "At pickup station", detail: "Ready for collection — recipient notified", location: "Nairobi CBD, Kenya", time: "Today, 9:18 AM" },
+      { status: "In transit", detail: "Arrived at Nairobi destination hub", location: "Nairobi, Kenya", time: "Yesterday, 6:20 PM" },
+      { status: "Shipment created", detail: "Package accepted at origin", location: "Mombasa, Kenya", time: "Yesterday, 8:10 AM" },
     ],
   },
   {
-    id: "NNC-2025-08419",
-    sender: "Chika Nwosu",
-    recipient: "Kwame Boateng",
-    from: "Kumasi",
-    to: "Accra",
+    id: "MWG-2025-08419",
+    sender: "Kevin Otieno",
+    recipient: "Faith Chebet",
+    from: "Kisumu",
+    to: "Nairobi",
     service: "Same day",
     status: "Delivered",
     date: "Today, 8:54 AM",
-    amount: 18,
-    station: "Accra Central",
+    amount: 1800,
+    station: "Nairobi CBD",
     events: [
-      { status: "Delivered", detail: "Handed to recipient — proof of delivery recorded", location: "Accra, Ghana", time: "Today, 8:54 AM" },
-      { status: "In transit", detail: "Out for delivery", location: "Accra, Ghana", time: "Today, 7:12 AM" },
-      { status: "Shipment created", detail: "Package accepted at origin", location: "Kumasi, Ghana", time: "Yesterday, 5:32 PM" },
+      { status: "Delivered", detail: "Handed to recipient — proof of delivery recorded", location: "Nairobi, Kenya", time: "Today, 8:54 AM" },
+      { status: "In transit", detail: "Out for delivery", location: "Nairobi, Kenya", time: "Today, 7:12 AM" },
+      { status: "Shipment created", detail: "Package accepted at origin", location: "Kisumu, Kenya", time: "Yesterday, 5:32 PM" },
     ],
   },
   {
-    id: "NNC-2025-08418",
-    sender: "Zainab Bello",
-    recipient: "Yaw Asante",
-    from: "Lagos",
-    to: "Kumasi",
+    id: "MWG-2025-08418",
+    sender: "Mary Wambui",
+    recipient: "David Kiptoo",
+    from: "Nairobi",
+    to: "Eldoret",
     service: "Standard",
     status: "Processing",
     date: "Today, 8:30 AM",
-    amount: 36,
-    station: "Kumasi Market",
+    amount: 3600,
+    station: "Eldoret Town",
     events: [
-      { status: "Processing", detail: "Shipment sorted at origin facility", location: "Lagos, Nigeria", time: "Today, 8:30 AM" },
-      { status: "Shipment created", detail: "Package accepted at origin", location: "Lagos, Nigeria", time: "Yesterday, 2:14 PM" },
+      { status: "Processing", detail: "Shipment sorted at origin facility", location: "Nairobi, Kenya", time: "Today, 8:30 AM" },
+      { status: "Shipment created", detail: "Package accepted at origin", location: "Nairobi, Kenya", time: "Yesterday, 2:14 PM" },
     ],
   },
   {
-    id: "NNC-2025-08417",
-    sender: "Emeka Obi",
-    recipient: "Akosua Darko",
-    from: "Accra",
-    to: "Lagos",
+    id: "MWG-2025-08417",
+    sender: "John Mutua",
+    recipient: "Anne Wafula",
+    from: "Nakuru",
+    to: "Nairobi",
     service: "Express",
     status: "Delayed",
     date: "Yesterday, 6:45 PM",
-    amount: 52,
-    station: "Lagos Island",
+    amount: 5200,
+    station: "Nairobi CBD",
     events: [
-      { status: "Delayed", detail: "Weather disruption — new ETA tomorrow by 2 PM", location: "Cotonou, Benin", time: "Today, 7:05 AM" },
-      { status: "In transit", detail: "Departed Accra hub", location: "Accra, Ghana", time: "Yesterday, 6:45 PM" },
-      { status: "Shipment created", detail: "Package accepted at origin", location: "Accra, Ghana", time: "Yesterday, 11:20 AM" },
+      { status: "Delayed", detail: "Weather disruption — new ETA tomorrow by 2 PM", location: "Naivasha, Kenya", time: "Today, 7:05 AM" },
+      { status: "In transit", detail: "Departed Nakuru hub", location: "Nakuru, Kenya", time: "Yesterday, 6:45 PM" },
+      { status: "Shipment created", detail: "Package accepted at origin", location: "Nakuru, Kenya", time: "Yesterday, 11:20 AM" },
     ],
   },
   {
-    id: "NNC-2025-08416",
-    sender: "Fatima Sani",
-    recipient: "Peter Osei",
-    from: "Kumasi",
-    to: "Accra",
+    id: "MWG-2025-08416",
+    sender: "Halima Noor",
+    recipient: "James Ochieng",
+    from: "Kisumu",
+    to: "Nairobi",
     service: "Standard",
     status: "At pickup station",
     date: "Yesterday, 4:12 PM",
-    amount: 22,
-    station: "Accra Central",
+    amount: 2200,
+    station: "Nairobi CBD",
     events: [
-      { status: "At pickup station", detail: "Ready for collection — recipient notified", location: "Accra Central, Ghana", time: "Yesterday, 4:12 PM" },
-      { status: "In transit", detail: "Arrived at Accra destination hub", location: "Accra, Ghana", time: "Yesterday, 1:15 PM" },
-      { status: "Shipment created", detail: "Package accepted at origin", location: "Kumasi, Ghana", time: "Yesterday, 9:02 AM" },
+      { status: "At pickup station", detail: "Ready for collection — recipient notified", location: "Nairobi CBD, Kenya", time: "Yesterday, 4:12 PM" },
+      { status: "In transit", detail: "Arrived at Nairobi destination hub", location: "Nairobi, Kenya", time: "Yesterday, 1:15 PM" },
+      { status: "Shipment created", detail: "Package accepted at origin", location: "Kisumu, Kenya", time: "Yesterday, 9:02 AM" },
     ],
   },
 ];
 
 const initialStations: Station[] = [
-  { name: "Accra Central", location: "Osu, Accra", parcels: 48, capacity: 80, manager: "Nana Owusu", status: "Busy" },
-  { name: "Lagos Island", location: "Victoria Island, Lagos", parcels: 32, capacity: 60, manager: "Tunde Akin", status: "Open" },
-  { name: "Kumasi Market", location: "Adum, Kumasi", parcels: 26, capacity: 50, manager: "Abena Frimpong", status: "Open" },
-  { name: "Tema Harbour", location: "Community 1, Tema", parcels: 17, capacity: 40, manager: "Kojo Asare", status: "Open" },
+  { name: "Nairobi CBD", location: "Moi Avenue, Nairobi", parcels: 48, capacity: 80, manager: "Alice Wanjiru", status: "Busy" },
+  { name: "Mombasa Island", location: "Nkrumah Road, Mombasa", parcels: 32, capacity: 60, manager: "Hassan Ali", status: "Open" },
+  { name: "Kisumu Central", location: "Oginga Odinga Street, Kisumu", parcels: 26, capacity: 50, manager: "Mercy Achieng", status: "Open" },
+  { name: "Eldoret Town", location: "Uganda Road, Eldoret", parcels: 17, capacity: 40, manager: "Daniel Kiprotich", status: "Open" },
 ];
 
 const initialNotices: Notice[] = [
-  { id: 1, title: "3 parcels arrived at Accra Central", detail: "Station team has been notified to receive incoming items.", time: "8 min ago", unread: true, kind: "arrival" },
-  { id: 2, title: "Delivery exception reported", detail: "NNC-2025-08417 · Weather disruption near Cotonou.", time: "24 min ago", unread: true, kind: "delay" },
-  { id: 3, title: "Shipment successfully delivered", detail: "NNC-2025-08419 · Proof of delivery is available.", time: "1 hour ago", unread: false, kind: "delivery" },
+  { id: 1, title: "3 parcels arrived at Nairobi CBD", detail: "Station team has been notified to receive incoming items.", time: "8 min ago", unread: true, kind: "arrival" },
+  { id: 2, title: "Delivery exception reported", detail: "MWG-2025-08417 · Weather disruption near Naivasha.", time: "24 min ago", unread: true, kind: "delay" },
+  { id: 3, title: "Shipment successfully delivered", detail: "MWG-2025-08419 · Proof of delivery is available.", time: "1 hour ago", unread: false, kind: "delivery" },
 ];
 
 const statusOptions: Status[] = ["Processing", "In transit", "At pickup station", "Delivered", "Delayed"];
+const profileImageUrl = "https://images.unsplash.com/photo-1770283556277-812f8b185a64?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxLZW55YW4lMjBtYW4lMjBwcm9mZXNzaW9uYWwlMjBwb3J0cmFpdCUyME5haXJvYml8ZW58MXx8fHwxNzk1MDIyODM5fDA&ixlib=rb-4.1.0&q=80&w=1080";
 
 function formatCurrency(value: number) {
-  return new Intl.NumberFormat("en-GH", { style: "currency", currency: "GHS", maximumFractionDigits: 0 }).format(value);
+  return new Intl.NumberFormat("en-KE", { style: "currency", currency: "KES", maximumFractionDigits: 0 }).format(value);
 }
 
 function downloadJson(filename: string, value: unknown) {
@@ -251,7 +253,7 @@ export default function Home() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
-        const saved = window.localStorage.getItem("neno-courier-data");
+        const saved = window.localStorage.getItem("brian-mwangi-courier-ke-data-v1");
         if (saved) {
           const data = JSON.parse(saved) as { shipments?: Shipment[]; stations?: Station[]; notices?: Notice[] };
           if (data.shipments) setShipments(data.shipments);
@@ -259,7 +261,7 @@ export default function Home() {
           if (data.notices) setNotices(data.notices);
         }
       } catch (error) {
-        console.error("Could not load saved Neno Courier data.", error);
+        console.error("Could not load saved Brian Mwangi courier data.", error);
       } finally {
         setHydrated(true);
       }
@@ -269,7 +271,7 @@ export default function Home() {
 
   useEffect(() => {
     if (!hydrated) return;
-    window.localStorage.setItem("neno-courier-data", JSON.stringify({ shipments, stations, notices }));
+    window.localStorage.setItem("brian-mwangi-courier-ke-data-v1", JSON.stringify({ shipments, stations, notices }));
   }, [shipments, stations, notices, hydrated]);
 
   useEffect(() => {
@@ -345,10 +347,10 @@ export default function Home() {
     const station = String(form.get("station")).trim();
     const year = new Date().getFullYear();
     let sequence = 8422 + Math.max(0, shipments.length - initialShipments.length);
-    let id = `NNC-${year}-${String(sequence).padStart(5, "0")}`;
+    let id = `MWG-${year}-${String(sequence).padStart(5, "0")}`;
     while (shipments.some((shipment) => shipment.id === id)) {
       sequence += 1;
-      id = `NNC-${year}-${String(sequence).padStart(5, "0")}`;
+      id = `MWG-${year}-${String(sequence).padStart(5, "0")}`;
     }
     const shipment: Shipment = {
       id, sender, recipient, from, to, station,
@@ -393,12 +395,12 @@ export default function Home() {
   }
 
   function exportShipments() {
-    downloadJson("neno-shipments.json", shipments);
+    downloadJson("mwangi-shipments.json", shipments);
     setToast("Shipment export downloaded");
   }
 
   function exportAnalytics() {
-    downloadJson("neno-analytics.json", {
+    downloadJson("mwangi-analytics.json", {
       generatedAt: new Date().toISOString(),
       period,
       shipmentCount: shipments.length,
@@ -439,7 +441,7 @@ export default function Home() {
     return (
       <>
         <div className="welcome-row">
-          <div><p className="eyebrow">{new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p><h1>Good morning, Kofi <span>✦</span></h1><p className="page-intro">Here&apos;s what&apos;s happening across your logistics network today.</p></div>
+          <div><p className="eyebrow">{new Date().toLocaleDateString("en-KE", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p><h1>Good morning, Brian <span>✦</span></h1><p className="page-intro">Here&apos;s what&apos;s happening across your logistics network today.</p></div>
           <div className="welcome-actions"><button className="button button-outline" onClick={exportAnalytics}><Download size={16} /> Export report</button><button className="button button-primary" onClick={() => setModal("shipment")}><Plus size={17} /> New shipment</button></div>
         </div>
         <section className="metrics-grid">
@@ -485,7 +487,7 @@ export default function Home() {
           </article>
           <article className="panel activity-panel">
             <div className="panel-heading"><div><h2>Recent activity</h2><p>The latest updates from your team</p></div><button className="icon-button" aria-label="More options"><Ellipsis size={20} /></button></div>
-            <div className="activity-feed"><div className="activity-item"><span className="activity-icon green"><Check size={14} /></span><div><p><strong>Delivery completed</strong> for <button className="inline-link" onClick={() => setSelectedShipment(shipments[2])}>NNC-2025-08419</button></p><span>Accra, Ghana · 8:54 AM</span></div></div><div className="activity-item"><span className="activity-icon blue"><Package size={14} /></span><div><p><strong>3 parcels arrived</strong> at Accra Central station</p><span>Station update · 8:40 AM</span></div></div><div className="activity-item"><span className="activity-icon orange"><Truck size={14} /></span><div><p><strong>Route departed</strong> Lagos → Accra</p><span>Driver: Samuel Osei · 8:16 AM</span></div></div></div>
+            <div className="activity-feed"><div className="activity-item"><span className="activity-icon green"><Check size={14} /></span><div><p><strong>Delivery completed</strong> for <button className="inline-link" onClick={() => setSelectedShipment(shipments[2])}>MWG-2025-08419</button></p><span>Nairobi, Kenya · 8:54 AM</span></div></div><div className="activity-item"><span className="activity-icon blue"><Package size={14} /></span><div><p><strong>3 parcels arrived</strong> at Nairobi CBD station</p><span>Station update · 8:40 AM</span></div></div><div className="activity-item"><span className="activity-icon orange"><Truck size={14} /></span><div><p><strong>Route departed</strong> Mombasa → Nairobi</p><span>Driver: Joseph Otieno · 8:16 AM</span></div></div></div>
           </article>
         </section>
       </>
@@ -529,9 +531,9 @@ export default function Home() {
         <section className={`tracking-result-wrap ${trackingResult || trackingError ? "has-result" : ""}`}>
           {trackingError && <div className="tracking-error"><CircleHelp size={18} /><div><strong>Shipment not found</strong><span>{trackingError}</span></div><button className="icon-button" onClick={() => setTrackingError("")}><X size={17} /></button></div>}
           {trackingResult && <article className="panel tracking-result"><div className="tracking-result-head"><div><span className="eyebrow">SHIPMENT DETAILS</span><h2>{trackingResult.id}</h2><p>{trackingResult.from} <ArrowRight size={13} /> {trackingResult.to} <span>·</span> {trackingResult.service}</p></div><StatusBadge status={trackingResult.status} /></div><div className="tracking-progress"><div className="progress-stages"><span className="completed"><i><Check size={12} /></i>Booked</span><span className={trackingResult.status !== "Processing" ? "completed" : ""}><i>{trackingResult.status === "Processing" ? "2" : <Check size={12} />}</i>In transit</span><span className={["At pickup station", "Delivered"].includes(trackingResult.status) ? "completed" : ""}><i>{["At pickup station", "Delivered"].includes(trackingResult.status) ? <Check size={12} /> : "3"}</i>At station</span><span className={trackingResult.status === "Delivered" ? "completed" : ""}><i>{trackingResult.status === "Delivered" ? <Check size={12} /> : "4"}</i>Delivered</span></div><div className="progress-line"><i style={{ width: trackingResult.status === "Delivered" ? "100%" : trackingResult.status === "At pickup station" ? "68%" : trackingResult.status === "In transit" ? "36%" : "8%" }} /></div></div><div className="tracking-columns"><div><h3>Tracking history</h3><div className="timeline">{trackingResult.events.map((event, index) => <div className={`timeline-event ${index === 0 ? "latest" : ""}`} key={`${event.status}-${event.time}`}><span className="timeline-dot">{index === 0 && <i />}</span><div><div className="timeline-event-heading"><strong>{event.status}</strong><span>{event.time}</span></div><p>{event.detail}</p><span className="timeline-location"><MapPin size={12} />{event.location}</span></div></div>)}</div></div><aside className="delivery-card"><span className="delivery-card-icon"><Package size={18} /></span><h3>Delivery information</h3><div><span>Recipient</span><strong>{trackingResult.recipient}</strong></div><div><span>Pickup location</span><strong>{trackingResult.station}</strong></div><div><span>Sender</span><strong>{trackingResult.sender}</strong></div></aside></div></article>}
-          {!trackingResult && !trackingError && <div className="tracking-help"><span><Zap size={17} /></span><div><strong>Need a hand?</strong><p>Your waybill number can be found on your receipt or in your shipment confirmation.</p></div><button className="text-button" onClick={() => setToast("Support is available at support@nenocourier.com")}>Contact support <ArrowRight size={13} /></button></div>}
+          {!trackingResult && !trackingError && <div className="tracking-help"><span><Zap size={17} /></span><div><strong>Need a hand?</strong><p>Your waybill number can be found on your receipt or in your shipment confirmation.</p></div><button className="text-button" onClick={() => setToast("Support is available at support@mwangilogistics.co.ke")}>Contact support <ArrowRight size={13} /></button></div>}
         </section>
-        <div className="tracking-feature-row"><div><IconBadge><Activity size={17} /></IconBadge><span><strong>Live updates</strong><small>Know the moment anything changes</small></span></div><div><IconBadge tone="green"><ShieldCheck size={17} /></IconBadge><span><strong>Secure & reliable</strong><small>Your parcel is in safe hands</small></span></div><div><IconBadge tone="orange"><MapPin size={17} /></IconBadge><span><strong>Door to door</strong><small>Across 40+ cities in West Africa</small></span></div></div>
+        <div className="tracking-feature-row"><div><IconBadge><Activity size={17} /></IconBadge><span><strong>Live updates</strong><small>Know the moment anything changes</small></span></div><div><IconBadge tone="green"><ShieldCheck size={17} /></IconBadge><span><strong>Secure & reliable</strong><small>Your parcel is in safe hands</small></span></div><div><IconBadge tone="orange"><MapPin size={17} /></IconBadge><span><strong>Door to door</strong><small>Across 40+ towns in Kenya</small></span></div></div>
       </>
     );
   }
@@ -550,7 +552,7 @@ export default function Home() {
           </div>
         </div>
         <section className="metrics-grid"><article className="metric-card"><div className="metric-top"><IconBadge><Package size={18} /></IconBadge><span className="trend positive"><ArrowUpRight size={14} /> 12.8%</span></div><p className="metric-label">Shipments processed</p><div className="metric-value">1,248<span className="metric-unit">this month</span></div><div className="metric-bottom"><span>vs. last month</span></div></article><article className="metric-card"><div className="metric-top"><IconBadge tone="green"><Check size={18} /></IconBadge><span className="trend positive"><ArrowUpRight size={14} /> 4.6%</span></div><p className="metric-label">On-time delivery</p><div className="metric-value">98.4<span className="metric-unit">%</span></div><div className="metric-bottom"><span>Target: 96%</span><span className="goal-track"><i /></span></div></article><article className="metric-card"><div className="metric-top"><IconBadge tone="orange"><Clock3 size={18} /></IconBadge><span className="trend positive"><ArrowDown size={14} /> 8.2%</span></div><p className="metric-label">Avg. delivery time</p><div className="metric-value">1.8<span className="metric-unit">days</span></div><div className="metric-bottom"><span>0.2 days faster</span></div></article><article className="metric-card"><div className="metric-top"><IconBadge tone="purple"><Activity size={18} /></IconBadge><span className="trend neutral">This month</span></div><p className="metric-label">Shipment exceptions</p><div className="metric-value">{delayed + 16}<span className="metric-unit">shipments</span></div><div className="metric-bottom"><span>{delayed} require attention</span></div></article></section>
-        <section className="dashboard-grid analytics-grid"><article className="panel volume-panel"><div className="panel-heading"><div><h2>Delivery performance</h2><p>Shipment volume and on-time delivery</p></div><button className="select-button" onClick={() => setPeriod(period === "Last 7 days" ? "Last 30 days" : "Last 7 days")}><CalendarDays size={15} />{period}<ChevronDown size={14} /></button></div><div className="chart-summary"><div><span className="summary-label">Successful deliveries</span><strong>98.4%</strong><span className="summary-change"><ArrowUpRight size={14} /> 4.6% <span>vs. previous period</span></span></div></div><div className="chart-area analytics-chart"><div className="chart-y-labels"><span>100%</span><span>80%</span><span>60%</span><span>40%</span><span>20%</span><span>0%</span></div><div className="chart-plot"><div className="chart-grid-lines"><i /><i /><i /><i /><i /><i /></div><svg className="line-chart" viewBox="0 0 720 210" preserveAspectRatio="none"><path d="M0 102 C42 96 53 73 102 81 S160 92 206 70 S263 79 310 67 S362 94 412 60 S466 72 516 48 S570 73 620 41 S676 48 720 23" fill="none" stroke="#2855d9" strokeWidth="3" vectorEffect="non-scaling-stroke" /><path d="M0 134 C42 129 54 122 102 126 S160 138 206 115 S264 124 310 102 S364 116 412 91 S468 112 516 83 S571 99 620 75 S676 83 720 60" fill="none" stroke="#31a77a" strokeWidth="2" strokeDasharray="5 6" vectorEffect="non-scaling-stroke" /></svg><div className="chart-x-labels"><span>Feb 12</span><span>Feb 13</span><span>Feb 14</span><span>Feb 15</span><span>Feb 16</span><span>Feb 17</span><span>Feb 18</span></div></div></div><div className="analytics-legend"><span><i className="legend-blue" /> Shipments</span><span><i className="legend-green" /> On-time delivery</span></div></article><article className="panel route-panel"><div className="panel-heading"><div><h2>Top routes</h2><p>Highest volume corridors</p></div><button className="icon-button" aria-label="More options"><Ellipsis size={20} /></button></div>{[["Lagos", "Accra", "384", "92%"], ["Accra", "Kumasi", "246", "88%"], ["Lagos", "Kumasi", "192", "76%"], ["Accra", "Tema", "148", "64%"]].map((route, index) => <div className="route-performance" key={route[0] + route[1]}><div className="route-rank">0{index + 1}</div><div className="route-detail"><div><strong>{route[0]} <ArrowRight size={12} /> {route[1]}</strong><span>{route[2]} shipments</span></div><div className="load-track"><i style={{ width: route[3] }} /></div></div><strong className="route-percent">{route[3]}</strong></div>)}</article></section>
+        <section className="dashboard-grid analytics-grid"><article className="panel volume-panel"><div className="panel-heading"><div><h2>Delivery performance</h2><p>Shipment volume and on-time delivery</p></div><button className="select-button" onClick={() => setPeriod(period === "Last 7 days" ? "Last 30 days" : "Last 7 days")}><CalendarDays size={15} />{period}<ChevronDown size={14} /></button></div><div className="chart-summary"><div><span className="summary-label">Successful deliveries</span><strong>98.4%</strong><span className="summary-change"><ArrowUpRight size={14} /> 4.6% <span>vs. previous period</span></span></div></div><div className="chart-area analytics-chart"><div className="chart-y-labels"><span>100%</span><span>80%</span><span>60%</span><span>40%</span><span>20%</span><span>0%</span></div><div className="chart-plot"><div className="chart-grid-lines"><i /><i /><i /><i /><i /><i /></div><svg className="line-chart" viewBox="0 0 720 210" preserveAspectRatio="none"><path d="M0 102 C42 96 53 73 102 81 S160 92 206 70 S263 79 310 67 S362 94 412 60 S466 72 516 48 S570 73 620 41 S676 48 720 23" fill="none" stroke="#2855d9" strokeWidth="3" vectorEffect="non-scaling-stroke" /><path d="M0 134 C42 129 54 122 102 126 S160 138 206 115 S264 124 310 102 S364 116 412 91 S468 112 516 83 S571 99 620 75 S676 83 720 60" fill="none" stroke="#31a77a" strokeWidth="2" strokeDasharray="5 6" vectorEffect="non-scaling-stroke" /></svg><div className="chart-x-labels"><span>Feb 12</span><span>Feb 13</span><span>Feb 14</span><span>Feb 15</span><span>Feb 16</span><span>Feb 17</span><span>Feb 18</span></div></div></div><div className="analytics-legend"><span><i className="legend-blue" /> Shipments</span><span><i className="legend-green" /> On-time delivery</span></div></article><article className="panel route-panel"><div className="panel-heading"><div><h2>Top routes</h2><p>Highest volume corridors</p></div><button className="icon-button" aria-label="More options"><Ellipsis size={20} /></button></div>{[["Nairobi", "Mombasa", "384", "92%"], ["Nairobi", "Kisumu", "246", "88%"], ["Nairobi", "Eldoret", "192", "76%"], ["Nakuru", "Nairobi", "148", "64%"]].map((route, index) => <div className="route-performance" key={route[0] + route[1]}><div className="route-rank">0{index + 1}</div><div className="route-detail"><div><strong>{route[0]} <ArrowRight size={12} /> {route[1]}</strong><span>{route[2]} shipments</span></div><div className="load-track"><i style={{ width: route[3] }} /></div></div><strong className="route-percent">{route[3]}</strong></div>)}</article></section>
         <section className="panel recent-panel"><div className="panel-heading"><div><h2>Shipment summary</h2><p>Based on your current operational data</p></div><span className="analytics-period">{period}</span></div><div className="report-summary-grid"><div><span>Total active records</span><strong>{total}</strong><small>Shipments in this workspace</small></div><div><span>Delivered shipments</span><strong>{delivered}</strong><small>Successfully completed</small></div><div><span>Service revenue</span><strong>{formatCurrency(shipments.reduce((sum, item) => sum + item.amount, 0))}</strong><small>From listed shipments</small></div><div><span>Exceptions</span><strong className="orange-number">{delayed}</strong><small>Need operations follow-up</small></div></div></section>
       </>
     );
@@ -569,7 +571,7 @@ export default function Home() {
     return (
       <>
         <div className="welcome-row page-title-row"><div><p className="eyebrow">Workspace / Preferences</p><h1>Settings</h1><p className="page-intro">Manage your workspace preferences and team access.</p></div></div>
-        <div className="settings-layout"><aside className="panel settings-menu"><button className="settings-link selected"><Settings size={16} /> General</button><button className="settings-link"><Users size={16} /> Team & roles</button><button className="settings-link"><Bell size={16} /> Notifications</button><button className="settings-link"><ShieldCheck size={16} /> Security</button></aside><section className="panel settings-content"><div className="settings-section-head"><h2>Workspace profile</h2><p>Update your company information and regional preferences.</p></div><div className="company-profile"><div className="company-mark">n</div><div><strong>Neno Courier</strong><span>Business workspace · Created Jan 2023</span></div><button className="button button-outline button-small" onClick={() => setToast("Company profile settings saved.")}>Edit profile</button></div><div className="settings-field"><label>Workspace name</label><input value="Neno Courier" readOnly /></div><div className="settings-two-fields"><div className="settings-field"><label>Default region</label><select defaultValue="West Africa"><option>West Africa</option><option>East Africa</option></select></div><div className="settings-field"><label>Currency</label><select defaultValue="GHS · Ghanaian Cedi"><option>GHS · Ghanaian Cedi</option><option>NGN · Nigerian Naira</option><option>USD · US Dollar</option></select></div></div><div className="settings-divider" /><div className="settings-section-head"><h2>Team members</h2><p>People with access to this operations workspace.</p></div>{[["Kofi Mensah", "kofi@nenocourier.com", "Admin"], ["Nana Owusu", "nana@nenocourier.com", "Station agent"], ["Samuel Osei", "samuel@nenocourier.com", "Transporter"]].map((person) => <div className="team-row" key={person[1]}><span className="avatar">{initialFor(person[0])}</span><div><strong>{person[0]}</strong><span>{person[1]}</span></div><span className="role-pill">{person[2]}</span></div>)}</section></div>
+        <div className="settings-layout"><aside className="panel settings-menu"><button className="settings-link selected"><Settings size={16} /> General</button><button className="settings-link"><Users size={16} /> Team & roles</button><button className="settings-link"><Bell size={16} /> Notifications</button><button className="settings-link"><ShieldCheck size={16} /> Security</button></aside><section className="panel settings-content"><div className="settings-section-head"><h2>Workspace profile</h2><p>Update your company information and regional preferences.</p></div><div className="company-profile"><div className="company-mark">B</div><div><strong>Brian Mwangi</strong><span>Business workspace · Created Jan 2023</span></div><button className="button button-outline button-small" onClick={() => setToast("Company profile settings saved.")}>Edit profile</button></div><div className="settings-field"><label>Workspace name</label><input value="Brian Mwangi" readOnly /></div><div className="settings-two-fields"><div className="settings-field"><label>Default region</label><select defaultValue="Kenya"><option>Kenya</option><option>East Africa</option></select></div><div className="settings-field"><label>Currency</label><select defaultValue="KES · Kenyan Shilling"><option>KES · Kenyan Shilling</option><option>USD · US Dollar</option></select></div></div><div className="settings-divider" /><div className="settings-section-head"><h2>Team members</h2><p>People with access to this operations workspace.</p></div>{[["Brian Mwangi", "brian@mwangilogistics.co.ke", "Admin"], ["Alice Wanjiru", "alice@mwangilogistics.co.ke", "Station agent"], ["Joseph Otieno", "joseph@mwangilogistics.co.ke", "Transporter"]].map((person) => <div className="team-row" key={person[1]}><span className="avatar">{initialFor(person[0])}</span><div><strong>{person[0]}</strong><span>{person[1]}</span></div><span className="role-pill">{person[2]}</span></div>)}</section></div>
       </>
     );
   }
@@ -600,14 +602,14 @@ export default function Home() {
     <div className={`app-shell ${mobileNavOpen ? "nav-open" : ""}`}>
       {mobileNavOpen && <button className="mobile-backdrop" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} />}
       <aside className="sidebar">
-        <div className="brand-lockup"><div className="brand-symbol"><span /><span /><span /><span /></div><div><strong>neno<span>.</span></strong><small>COURIER & LOGISTICS</small></div><button className="sidebar-collapse" aria-label="Collapse navigation"><Menu size={17} /></button></div>
-        <button className="workspace-switch"><span className="workspace-icon">N</span><span><strong>Neno Courier</strong><small>Business workspace</small></span><ChevronDown size={15} /></button>
+        <div className="brand-lockup"><div className="brand-symbol"><span /><span /><span /><span /></div><div><strong>mwangi<span>.</span></strong><small>COURIER & LOGISTICS</small></div><button className="sidebar-collapse" aria-label="Collapse navigation"><Menu size={17} /></button></div>
+        <button className="workspace-switch"><span className="workspace-icon">B</span><span><strong>Brian Mwangi</strong><small>Business workspace</small></span><ChevronDown size={15} /></button>
         <nav className="primary-nav">{navGroups.map((group) => <div className="nav-group" key={group.label}><span className="nav-label">{group.label}</span>{group.items.map((item) => { const Icon = item.icon; return <button key={item.label} className={`nav-item ${activePage === item.label && !selectedShipment ? "active" : ""}`} onClick={() => navigate(item.label)}><Icon size={17} strokeWidth={1.8} /><span>{item.label}</span>{item.count && <i className={item.label === "Notifications" ? "nav-count notification-count" : "nav-count"}>{item.count}</i>}</button>; })}</div>)}</nav>
-        <div className="sidebar-bottom"><div className="sidebar-help"><span className="help-spark"><Zap size={15} fill="currentColor" /></span><strong>Need a hand?</strong><p>Our team is here to help you keep things moving.</p><button onClick={() => setToast("Reach our team at support@nenocourier.com")}>Visit help center <ArrowRight size={13} /></button></div><button className="user-profile"><span className="avatar user-avatar">KM</span><span><strong>Kofi Mensah</strong><small>Administrator</small></span><MoreHorizontal size={19} /></button></div>
+        <div className="sidebar-bottom"><div className="sidebar-help"><span className="help-spark"><Zap size={15} fill="currentColor" /></span><strong>Need a hand?</strong><p>Our team is here to help you keep things moving.</p><button onClick={() => setToast("Reach our team at support@mwangilogistics.co.ke")}>Visit help center <ArrowRight size={13} /></button></div><button className="user-profile"><Image className="avatar user-avatar" src={profileImageUrl} width={34} height={34} alt="Brian Mwangi" /><span><strong>Brian Mwangi</strong><small>Administrator</small></span><MoreHorizontal size={19} /></button></div>
       </aside>
       <main className="main-column">
-        <header className="topbar"><div className="topbar-left"><button className="mobile-menu icon-button" aria-label="Open navigation" onClick={() => setMobileNavOpen(true)}><Menu size={20} /></button><div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{selectedShipment ? "Shipment details" : activePage}</strong></div></div><div className="topbar-actions"><div className="global-search"><Search size={16} /><input placeholder="Search anything..." value={search} onChange={(event) => { setSearch(event.target.value); if (event.target.value) setActivePage("Shipments"); }} /><kbd>⌘ K</kbd></div><span className="topbar-divider" /><button className="icon-button topbar-help" aria-label="Help" onClick={() => setToast("Our support team is ready at support@nenocourier.com")}><CircleHelp size={18} /></button><div className="notice-wrapper"><button className="icon-button notification-button" aria-label="Notifications" onClick={() => setNoticeOpen(!noticeOpen)}><Bell size={18} />{unreadCount > 0 && <i />}</button>{noticeOpen && <div className="notice-popover"><div className="notice-popover-head"><strong>Notifications</strong><button onClick={markAllRead}>Mark all read</button></div>{notices.slice(0, 3).map((notice) => <button className="notice-popover-row" key={notice.id} onClick={() => { navigate("Notifications"); setNoticeOpen(false); }}><span className={`notice-mini-icon ${notice.kind}`}><Bell size={14} /></span><span><strong>{notice.title}</strong><small>{notice.time}</small></span>{notice.unread && <i />}</button>)}<button className="notice-view-all" onClick={() => { navigate("Notifications"); setNoticeOpen(false); }}>View all notifications <ArrowRight size={13} /></button></div>}</div><span className="topbar-divider" /><button className="topbar-user" onClick={() => navigate("Settings")}><span className="avatar topbar-avatar">KM</span><ChevronDown size={14} /></button></div></header>
-        <div className={`page-content ${activePage === "Track shipment" ? "tracking-page-content" : ""}`}>{renderPage()}<footer className="app-footer"><span>© {new Date().getFullYear()} Neno Courier</span><span><i /> All systems operational</span><button onClick={() => setToast("Neno Courier Operations · Version 1.0.0")}>v1.0.0</button></footer></div>
+        <header className="topbar"><div className="topbar-left"><button className="mobile-menu icon-button" aria-label="Open navigation" onClick={() => setMobileNavOpen(true)}><Menu size={20} /></button><div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{selectedShipment ? "Shipment details" : activePage}</strong></div></div><div className="topbar-actions"><div className="global-search"><Search size={16} /><input placeholder="Search anything..." value={search} onChange={(event) => { setSearch(event.target.value); if (event.target.value) setActivePage("Shipments"); }} /><kbd>⌘ K</kbd></div><span className="topbar-divider" /><button className="icon-button topbar-help" aria-label="Help" onClick={() => setToast("Our support team is ready at support@mwangilogistics.co.ke")}><CircleHelp size={18} /></button><div className="notice-wrapper"><button className="icon-button notification-button" aria-label="Notifications" onClick={() => setNoticeOpen(!noticeOpen)}><Bell size={18} />{unreadCount > 0 && <i />}</button>{noticeOpen && <div className="notice-popover"><div className="notice-popover-head"><strong>Notifications</strong><button onClick={markAllRead}>Mark all read</button></div>{notices.slice(0, 3).map((notice) => <button className="notice-popover-row" key={notice.id} onClick={() => { navigate("Notifications"); setNoticeOpen(false); }}><span className={`notice-mini-icon ${notice.kind}`}><Bell size={14} /></span><span><strong>{notice.title}</strong><small>{notice.time}</small></span>{notice.unread && <i />}</button>)}<button className="notice-view-all" onClick={() => { navigate("Notifications"); setNoticeOpen(false); }}>View all notifications <ArrowRight size={13} /></button></div>}</div><span className="topbar-divider" /><button className="topbar-user" onClick={() => navigate("Settings")}><Image className="avatar topbar-avatar" src={profileImageUrl} width={29} height={29} alt="Brian Mwangi" /><ChevronDown size={14} /></button></div></header>
+        <div className={`page-content ${activePage === "Track shipment" ? "tracking-page-content" : ""}`}>{renderPage()}<footer className="app-footer"><span>© {new Date().getFullYear()} Brian Mwangi</span><span><i /> All systems operational</span><button onClick={() => setToast("Brian Mwangi Courier Operations · Version 1.0.0")}>v1.0.0</button></footer></div>
       </main>
       {modal === "shipment" && (
         <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}>
@@ -618,13 +620,13 @@ export default function Home() {
             </div>
             <form onSubmit={addShipment}>
               <div className="form-grid">
-                <label>Sender name<input name="sender" required placeholder="e.g. Ama Mensah" /></label>
-                <label>Recipient name<input name="recipient" required placeholder="e.g. Kofi Asare" /></label>
-                <label>Origin city<input name="from" required placeholder="e.g. Accra" /></label>
-                <label>Destination city<input name="to" required placeholder="e.g. Lagos" /></label>
+                <label>Sender name<input name="sender" required placeholder="e.g. Wanjiku Njeri" /></label>
+                <label>Recipient name<input name="recipient" required placeholder="e.g. Peter Kamau" /></label>
+                <label>Origin city<input name="from" required placeholder="e.g. Nairobi" /></label>
+                <label>Destination city<input name="to" required placeholder="e.g. Mombasa" /></label>
                 <label>Pickup station<select name="station" required defaultValue=""><option value="" disabled>Select station</option>{stations.map((station) => <option key={station.name} disabled={station.status === "Closed"}>{station.name}{station.status === "Closed" ? " · Closed" : ""}</option>)}</select></label>
                 <label>Service type<select name="service" defaultValue="Standard"><option>Standard</option><option>Express</option><option>Same day</option></select></label>
-                <label className="full-field">Shipping amount (GHS)<input name="amount" type="number" min="1" step="0.5" required placeholder="e.g. 35" /></label>
+                <label className="full-field">Shipping amount (KES)<input name="amount" type="number" min="100" step="50" required placeholder="e.g. 3,500" /></label>
               </div>
               <div className="modal-info"><ShieldCheck size={16} /><span>A unique waybill number will be generated automatically.</span></div>
               <div className="modal-actions"><button type="button" className="button button-outline" onClick={() => setModal(null)}>Cancel</button><button type="submit" className="button button-primary"><Plus size={16} /> Create shipment</button></div>
@@ -632,7 +634,7 @@ export default function Home() {
           </section>
         </div>
       )}
-      {modal === "station" && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><section className="modal-card" role="dialog" aria-modal="true" aria-labelledby="create-station-title"><div className="modal-heading"><div><span className="eyebrow">NETWORK MANAGEMENT</span><h2 id="create-station-title">Add pickup station</h2><p>Set up a collection point for your delivery network.</p></div><button className="icon-button" aria-label="Close" onClick={() => setModal(null)}><X size={19} /></button></div><form onSubmit={addStation}><div className="form-grid"><label>Station name<input name="stationName" required placeholder="e.g. East Legon Hub" /></label><label>Location<input name="stationLocation" required placeholder="City, neighborhood" /></label><label>Station manager<input name="stationManager" required placeholder="Full name" /></label><label>Parcel capacity<input name="stationCapacity" type="number" min="1" required placeholder="e.g. 60" /></label></div><div className="modal-info"><Warehouse size={16} /><span>The station will be added to your active pickup network.</span></div><div className="modal-actions"><button type="button" className="button button-outline" onClick={() => setModal(null)}>Cancel</button><button type="submit" className="button button-primary"><Plus size={16} /> Add station</button></div></form></section></div>}
+      {modal === "station" && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><section className="modal-card" role="dialog" aria-modal="true" aria-labelledby="create-station-title"><div className="modal-heading"><div><span className="eyebrow">NETWORK MANAGEMENT</span><h2 id="create-station-title">Add pickup station</h2><p>Set up a collection point for your delivery network.</p></div><button className="icon-button" aria-label="Close" onClick={() => setModal(null)}><X size={19} /></button></div><form onSubmit={addStation}><div className="form-grid"><label>Station name<input name="stationName" required placeholder="e.g. Westlands Hub" /></label><label>Location<input name="stationLocation" required placeholder="Town, neighbourhood" /></label><label>Station manager<input name="stationManager" required placeholder="Full name" /></label><label>Parcel capacity<input name="stationCapacity" type="number" min="1" required placeholder="e.g. 60" /></label></div><div className="modal-info"><Warehouse size={16} /><span>The station will be added to your active pickup network.</span></div><div className="modal-actions"><button type="button" className="button button-outline" onClick={() => setModal(null)}>Cancel</button><button type="submit" className="button button-primary"><Plus size={16} /> Add station</button></div></form></section></div>}
       {toast && <div className="toast-message"><span><Check size={15} /></span>{toast}<button aria-label="Dismiss message" onClick={() => setToast("")}><X size={15} /></button></div>}
     </div>
   );

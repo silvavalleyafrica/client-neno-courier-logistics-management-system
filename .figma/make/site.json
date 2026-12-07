@@ -1,0 +1,11 @@
+{
+  "title": "Neno Courier and Logistics",
+  "description": "A project setup tool that bootstraps imported projects and verifies deployment and preview configurations for developers.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

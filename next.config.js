@@ -2,6 +2,7 @@
 const nextConfig = {
   reactStrictMode: true,
   output: "export",
+  allowedDevOrigins: ["*.makeproxy-c.figma.site"],
   images: {
     unoptimized: true,
     remotePatterns: [

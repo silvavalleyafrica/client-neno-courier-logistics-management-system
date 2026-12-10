@@ -19,6 +19,7 @@ import {
   ClipboardList,
   Clock3,
   Contact,
+  CreditCard,
   Download,
   Ellipsis,
   Eye,
@@ -32,6 +33,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Scale,
   Truck,
   UserCog,
   Users,
@@ -101,7 +103,7 @@ const initialShipments: Shipment[] = [
     service: "Express",
     status: "In transit",
     date: "Today, 10:42 AM",
-    amount: 4850,
+    amount: 4850000,
     station: "Mombasa Island",
     events: [
       { status: "In transit", detail: "Departed Nairobi hub", location: "Nairobi, Kenya", time: "Today, 10:42 AM" },
@@ -118,7 +120,7 @@ const initialShipments: Shipment[] = [
     service: "Standard",
     status: "At pickup station",
     date: "Today, 9:18 AM",
-    amount: 3200,
+    amount: 3200000,
     station: "Nairobi CBD",
     events: [
       { status: "At pickup station", detail: "Ready for collection — recipient notified", location: "Nairobi CBD, Kenya", time: "Today, 9:18 AM" },
@@ -135,7 +137,7 @@ const initialShipments: Shipment[] = [
     service: "Same day",
     status: "Delivered",
     date: "Today, 8:54 AM",
-    amount: 1800,
+    amount: 1800000,
     station: "Nairobi CBD",
     events: [
       { status: "Delivered", detail: "Handed to recipient — proof of delivery recorded", location: "Nairobi, Kenya", time: "Today, 8:54 AM" },
@@ -152,7 +154,7 @@ const initialShipments: Shipment[] = [
     service: "Standard",
     status: "Processing",
     date: "Today, 8:30 AM",
-    amount: 3600,
+    amount: 3600000,
     station: "Eldoret Town",
     events: [
       { status: "Processing", detail: "Shipment sorted at origin facility", location: "Nairobi, Kenya", time: "Today, 8:30 AM" },
@@ -168,7 +170,7 @@ const initialShipments: Shipment[] = [
     service: "Express",
     status: "Delayed",
     date: "Yesterday, 6:45 PM",
-    amount: 5200,
+    amount: 5200000,
     station: "Nairobi CBD",
     events: [
       { status: "Delayed", detail: "Weather disruption — new ETA tomorrow by 2 PM", location: "Naivasha, Kenya", time: "Today, 7:05 AM" },
@@ -185,7 +187,7 @@ const initialShipments: Shipment[] = [
     service: "Standard",
     status: "At pickup station",
     date: "Yesterday, 4:12 PM",
-    amount: 2200,
+    amount: 2200000,
     station: "Nairobi CBD",
     events: [
       { status: "At pickup station", detail: "Ready for collection — recipient notified", location: "Nairobi CBD, Kenya", time: "Yesterday, 4:12 PM" },
@@ -210,7 +212,7 @@ const initialNotices: Notice[] = [
 
 const statusOptions: Status[] = ["Processing", "In transit", "At pickup station", "Delivered", "Delayed"];
 const profileImageUrl = "https://images.unsplash.com/photo-1770283556277-812f8b185a64?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxLZW55YW4lMjBtYW4lMjBwcm9mZXNzaW9uYWwlMjBwb3J0cmFpdCUyME5haXJvYml8ZW58MXx8fHwxNzk1MDIyODM5fDA&ixlib=rb-4.1.0&q=80&w=1080";
-const clerkStation = "Nairobi CBD";
+const defaultStation = "Nairobi CBD";
 
 function formatCurrency(value: number) {
   return new Intl.NumberFormat("en-KE", { style: "currency", currency: "KES", maximumFractionDigits: 0 }).format(value);
@@ -241,8 +243,50 @@ function initialFor(name: string) {
   return name.split(" ").map((part) => part[0]).slice(0, 2).join("").toUpperCase();
 }
 
+type SelectOption = string | { value: string; label: string; disabled?: boolean };
+
+function CustomSelect({
+  ariaLabel,
+  className = "",
+  defaultValue = "",
+  name,
+  onChange,
+  options,
+  value,
+}: {
+  ariaLabel: string;
+  className?: string;
+  defaultValue?: string;
+  name?: string;
+  onChange?: (value: string) => void;
+  options: SelectOption[];
+  value?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [internalValue, setInternalValue] = useState(defaultValue);
+  const currentValue = value ?? internalValue;
+  const normalized = options.map((option) => typeof option === "string" ? { value: option, label: option } : option);
+  const selected = normalized.find((option) => option.value === currentValue);
+
+  function choose(nextValue: string) {
+    if (value === undefined) setInternalValue(nextValue);
+    onChange?.(nextValue);
+    setOpen(false);
+  }
+
+  return (
+    <div className={`custom-select ${className}`}>
+      {name && <input type="hidden" name={name} value={currentValue} />}
+      <button type="button" className="custom-select-trigger" aria-label={ariaLabel} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span>{selected?.label || "Select an option"}</span><ChevronDown size={14} />
+      </button>
+      {open && <div className="custom-select-menu" role="listbox" aria-label={ariaLabel}>{normalized.map((option) => <button type="button" role="option" aria-selected={option.value === currentValue} disabled={option.disabled} key={option.value} onClick={() => choose(option.value)}><span>{option.label}</span>{option.value === currentValue && <Check size={13} />}</button>)}</div>}
+    </div>
+  );
+}
+
 export default function Home() {
-  const [activePage, setActivePage] = useState("Overview");
+  const [activePage, setActivePage] = useState("Command Centre");
   const [shipments, setShipments] = useState(initialShipments);
   const [stations, setStations] = useState(initialStations);
   const [notices, setNotices] = useState(initialNotices);
@@ -260,6 +304,8 @@ export default function Home() {
   const [toast, setToast] = useState("");
   const [userRole, setUserRole] = useState<UserRole>("Administrator");
   const [selectedReport, setSelectedReport] = useState<ReportKey | null>(null);
+  const [selectedStation, setSelectedStation] = useState(defaultStation);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -267,7 +313,10 @@ export default function Home() {
         const saved = window.localStorage.getItem("brian-mwangi-courier-ke-data-v1");
         if (saved) {
           const data = JSON.parse(saved) as { shipments?: Shipment[]; stations?: Station[]; notices?: Notice[] };
-          if (data.shipments) setShipments(data.shipments);
+          if (data.shipments) setShipments(data.shipments.map((shipment) => ({
+            ...shipment,
+            amount: shipment.amount < 100000 ? shipment.amount * 1000 : shipment.amount,
+          })));
           if (data.stations) setStations(data.stations);
           if (data.notices) setNotices(data.notices);
         }
@@ -293,12 +342,12 @@ export default function Home() {
 
   const activeUser = userRole === "Administrator"
     ? { name: "Brian Mwangi", role: "Administrator", station: "All stations" }
-    : { name: "Alice Wanjiru", role: "Station clerk", station: clerkStation };
+    : { name: "Alice Wanjiru", role: "Station clerk", station: selectedStation };
   const visibleShipments = useMemo(
-    () => userRole === "Administrator" ? shipments : shipments.filter((shipment) => shipment.station === clerkStation),
-    [shipments, userRole],
+    () => userRole === "Administrator" ? shipments : shipments.filter((shipment) => shipment.station === selectedStation),
+    [shipments, userRole, selectedStation],
   );
-  const visibleStations = userRole === "Administrator" ? stations : stations.filter((station) => station.name === clerkStation);
+  const visibleStations = userRole === "Administrator" ? stations : stations.filter((station) => station.name === selectedStation);
   const unreadCount = notices.filter((notice) => notice.unread).length;
   const filteredShipments = useMemo(() => visibleShipments.filter((shipment) => {
     const matchesSearch = `${shipment.id} ${shipment.sender} ${shipment.recipient} ${shipment.from} ${shipment.to} ${shipment.station}`.toLowerCase().includes(search.toLowerCase());
@@ -334,8 +383,8 @@ export default function Home() {
   function updateShipmentStatus(id: string, nextStatus: Status) {
     const shipment = shipments.find((item) => item.id === id);
     if (!shipment || shipment.status === nextStatus) return;
-    if (userRole === "Station clerk" && shipment.station !== clerkStation) {
-      setToast(`Station clerks can only update parcels assigned to ${clerkStation}`);
+    if (userRole === "Station clerk" && shipment.station !== selectedStation) {
+      setToast(`Station clerks can only update parcels assigned to ${selectedStation}`);
       return;
     }
     const detail = nextStatus === "At pickup station"
@@ -474,31 +523,31 @@ export default function Home() {
     return (
       <>
         <div className="welcome-row">
-          <div><p className="eyebrow">{new Date().toLocaleDateString("en-KE", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p><h1>Good morning, {activeUser.name.split(" ")[0]} <span>✦</span></h1><p className="page-intro">{userRole === "Administrator" ? "Here’s what’s happening across your logistics network today." : `Here’s what needs your attention at ${clerkStation} today.`}</p></div>
+          <div><p className="eyebrow">{new Date().toLocaleDateString("en-KE", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p><h1>Good morning, {activeUser.name.split(" ")[0]} <span>✦</span></h1><p className="page-intro">{userRole === "Administrator" ? "Here’s what’s happening across your logistics network today." : `Here’s what needs your attention at ${selectedStation} today.`}</p></div>
           <div className="welcome-actions"><button className="button button-outline" onClick={exportAnalytics}><Download size={16} /> Export report</button><button className="button button-primary" onClick={() => setModal("shipment")}><Plus size={17} /> New shipment</button></div>
         </div>
-        {userRole === "Station clerk" && <div className="workspace-note"><Warehouse size={17} /><span>You are working in <strong>{clerkStation}</strong>. Shipment records, activities and reports are limited to this station.</span></div>}
+        {userRole === "Station clerk" && <div className="workspace-note"><Warehouse size={17} /><span>You are working in <strong>{selectedStation}</strong>. Shipment records, activities and reports are limited to this station.</span></div>}
         <section className="metrics-grid">
           <button className="metric-card metric-button" onClick={() => openReport("shipments")}><div className="metric-top"><IconBadge><Package size={18} /></IconBadge><span className="trend positive"><ArrowUpRight size={14} /> 12.8%</span></div><p className="metric-label">Total shipments</p><div className="metric-value">{userRole === "Administrator" ? (1248 + shipments.length - initialShipments.length).toLocaleString() : visibleShipments.length}<span className="metric-unit">this month</span></div><div className="metric-bottom"><span>Open shipment report</span><ArrowRight size={13} /></div></button>
-          <button className="metric-card metric-button" onClick={() => navigate("Dispatch board")}><div className="metric-top"><IconBadge tone="orange"><Truck size={18} /></IconBadge><span className="trend positive"><ArrowUpRight size={14} /> 8.2%</span></div><p className="metric-label">In transit</p><div className="metric-value">{visibleShipments.filter((item) => item.status === "In transit").length}<span className="metric-unit">packages</span></div><div className="metric-bottom"><span>View dispatch board</span><span className="metric-pulse"><i /> Live</span></div></button>
+          <button className="metric-card metric-button" onClick={() => navigate("Operations")}><div className="metric-top"><IconBadge tone="orange"><Truck size={18} /></IconBadge><span className="trend positive"><ArrowUpRight size={14} /> 8.2%</span></div><p className="metric-label">In transit</p><div className="metric-value">{visibleShipments.filter((item) => item.status === "In transit").length}<span className="metric-unit">packages</span></div><div className="metric-bottom"><span>View operations</span><span className="metric-pulse"><i /> Live</span></div></button>
           <button className="metric-card metric-button" onClick={() => openReport("revenue")}><div className="metric-top"><IconBadge tone="green"><CircleDollarSign size={18} /></IconBadge><span className="trend positive"><ArrowUpRight size={14} /> 4.6%</span></div><p className="metric-label">Service revenue</p><div className="metric-value">{formatCurrency(visibleRevenue)}<span className="metric-unit">listed records</span></div><div className="metric-bottom"><span>Open revenue report</span><span className="goal-track"><i /></span></div></button>
-          <button className="metric-card metric-button" onClick={() => navigate("Pickup stations")}><div className="metric-top"><IconBadge tone="purple"><Warehouse size={18} /></IconBadge><span className="trend neutral">{userRole === "Administrator" ? "Across network" : clerkStation}</span></div><p className="metric-label">At pickup stations</p><div className="metric-value">{pickupCount}<span className="metric-unit">awaiting collection</span></div><div className="metric-bottom"><span>Average hold: 1.4 days</span><span className="text-button">View station <ArrowRight size={13} /></span></div></button>
+          <button className="metric-card metric-button" onClick={() => navigate("Pickup stations")}><div className="metric-top"><IconBadge tone="purple"><Warehouse size={18} /></IconBadge><span className="trend neutral">{userRole === "Administrator" ? "Across network" : selectedStation}</span></div><p className="metric-label">At pickup stations</p><div className="metric-value">{pickupCount}<span className="metric-unit">awaiting collection</span></div><div className="metric-bottom"><span>Average hold: 1.4 days</span><span className="text-button">View station <ArrowRight size={13} /></span></div></button>
         </section>
 
         <section className="dashboard-grid">
           <article className="panel volume-panel">
-            <div className="panel-heading"><div><h2>Shipment volume</h2><p>{userRole === "Administrator" ? "Delivery performance across all stations" : `Delivery performance for ${clerkStation}`}</p></div><button className="select-button" onClick={() => setPeriod(period === "Last 7 days" ? "Last 30 days" : "Last 7 days")}><CalendarDays size={15} />{period}<ChevronDown size={14} /></button></div>
+            <div className="panel-heading"><div><h2>Shipment volume</h2><p>{userRole === "Administrator" ? "Delivery performance across all stations" : `Delivery performance for ${selectedStation}`}</p></div><button className="select-button" onClick={() => setPeriod(period === "Last 7 days" ? "Last 30 days" : "Last 7 days")}><CalendarDays size={15} />{period}<ChevronDown size={14} /></button></div>
             <div className="chart-summary"><div><span className="summary-label">Total shipments</span><strong>1,248</strong><span className="summary-change"><ArrowUpRight size={14} /> 12.8% <span>vs. previous period</span></span></div><div className="chart-legend"><span><i className="legend-blue" /> This period</span><span><i className="legend-light" /> Previous period</span></div></div>
             <div className="chart-area">
               <div className="chart-y-labels"><span>500</span><span>400</span><span>300</span><span>200</span><span>100</span><span>0</span></div>
               <div className="chart-plot">
                 <div className="chart-grid-lines"><i /><i /><i /><i /><i /><i /></div>
                 <svg className="line-chart" viewBox="0 0 720 210" preserveAspectRatio="none" role="img" aria-label="Shipment volume increased over the last 7 days">
-                  <defs><linearGradient id="chartFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#2855d9" stopOpacity=".17" /><stop offset="100%" stopColor="#2855d9" stopOpacity="0" /></linearGradient></defs>
+                  <defs><linearGradient id="chartFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#62b900" stopOpacity=".17" /><stop offset="100%" stopColor="#62b900" stopOpacity="0" /></linearGradient></defs>
                   <path d="M0 158 C40 151 52 120 98 133 S155 172 202 128 S259 117 306 137 S355 84 411 98 S467 143 514 85 S568 108 617 66 S675 85 720 28 L720 210 L0 210 Z" fill="url(#chartFill)" />
-                  <path d="M0 158 C40 151 52 120 98 133 S155 172 202 128 S259 117 306 137 S355 84 411 98 S467 143 514 85 S568 108 617 66 S675 85 720 28" fill="none" stroke="#2855d9" strokeWidth="3" vectorEffect="non-scaling-stroke" />
+                  <path d="M0 158 C40 151 52 120 98 133 S155 172 202 128 S259 117 306 137 S355 84 411 98 S467 143 514 85 S568 108 617 66 S675 85 720 28" fill="none" stroke="#62b900" strokeWidth="3" vectorEffect="non-scaling-stroke" />
                   <path d="M0 175 C45 160 55 170 98 160 S160 151 202 164 S260 140 306 157 S365 126 411 149 S465 155 514 131 S569 143 617 124 S675 136 720 111" fill="none" stroke="#c7d0e4" strokeWidth="2" strokeDasharray="5 6" vectorEffect="non-scaling-stroke" />
-                  <circle cx="720" cy="28" r="5" fill="#2855d9" stroke="white" strokeWidth="3" vectorEffect="non-scaling-stroke" />
+                  <circle cx="720" cy="28" r="5" fill="#62b900" stroke="white" strokeWidth="3" vectorEffect="non-scaling-stroke" />
                 </svg>
                 <div className="chart-x-labels"><span>Feb 12</span><span>Feb 13</span><span>Feb 14</span><span>Feb 15</span><span>Feb 16</span><span>Feb 17</span><span>Feb 18</span></div>
               </div>
@@ -534,7 +583,7 @@ export default function Home() {
         <div className="welcome-row page-title-row"><div><p className="eyebrow">Operations / Shipments</p><h1>Shipments</h1><p className="page-intro">Create, track and manage every parcel in your network.</p></div><button className="button button-primary" onClick={() => setModal("shipment")}><Plus size={17} /> New shipment</button></div>
         <div className="metrics-grid compact-metrics"><article className="metric-card compact"><span className="metric-label">All shipments</span><strong>{visibleShipments.length}</strong><span className="compact-caption">{activeUser.station}</span></article><article className="metric-card compact"><span className="metric-label">In transit</span><strong>{visibleShipments.filter((item) => item.status === "In transit").length}</strong><span className="compact-caption">Currently moving</span></article><article className="metric-card compact"><span className="metric-label">At pickup</span><strong>{pickupCount}</strong><span className="compact-caption">Awaiting collection</span></article><article className="metric-card compact"><span className="metric-label">Exceptions</span><strong className="orange-number">{visibleShipments.filter((item) => item.status === "Delayed").length}</strong><span className="compact-caption">Need attention</span></article></div>
         <section className="panel full-table-panel">
-          <div className="table-toolbar"><div className="search-field"><Search size={16} /><input placeholder="Search waybill, sender or recipient..." value={search} onChange={(event) => setSearch(event.target.value)} /><kbd>⌘ K</kbd></div><div className="toolbar-actions"><label className="select-button filter-select"><Filter size={15} /><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option>All status</option>{statusOptions.map((status) => <option key={status}>{status}</option>)}</select><ChevronDown size={14} /></label><button className="button button-outline button-small" onClick={exportShipments}><Download size={15} /> Export</button></div></div>
+          <div className="table-toolbar"><div className="search-field"><Search size={16} /><input placeholder="Search waybill, sender or recipient..." value={search} onChange={(event) => setSearch(event.target.value)} /><kbd>⌘ K</kbd></div><div className="toolbar-actions"><div className="filter-control"><Filter size={15} /><CustomSelect ariaLabel="Filter shipment status" className="filter-select" value={statusFilter} onChange={setStatusFilter} options={["All status", ...statusOptions]} /></div><button className="button button-outline button-small" onClick={exportShipments}><Download size={15} /> Export</button></div></div>
           <div className="table-note">{filteredShipments.length} shipments <span>·</span> Updated just now</div>
           {renderShipmentTable(filteredShipments)}
           <div className="table-pagination"><span>Showing <strong>{filteredShipments.length ? 1 : 0}–{filteredShipments.length}</strong> of <strong>{filteredShipments.length}</strong> results</span><div><button className="pagination-button" disabled><ChevronLeft size={15} /> Previous</button><button className="pagination-button" disabled>Next <ChevronRight size={15} /></button></div></div>
@@ -546,12 +595,12 @@ export default function Home() {
   function renderStations() {
     return (
       <>
-        <div className="welcome-row page-title-row"><div><p className="eyebrow">Operations / Network</p><h1>{userRole === "Administrator" ? "Pickup stations" : `${clerkStation} station desk`}</h1><p className="page-intro">{userRole === "Administrator" ? "Manage parcel arrivals and collections across your Kenyan network." : "Receive parcels, record collections and monitor your station workload."}</p></div>{userRole === "Administrator" && <button className="button button-primary" onClick={() => setModal("station")}><Plus size={17} /> Add station</button>}</div>
+        <div className="welcome-row page-title-row"><div><p className="eyebrow">Operations / Network</p><h1>{userRole === "Administrator" ? "Pickup stations" : `${selectedStation} station desk`}</h1><p className="page-intro">{userRole === "Administrator" ? "Manage parcel arrivals and collections across your Kenyan network." : "Receive parcels, record collections and monitor your station workload."}</p></div>{userRole === "Administrator" && <button className="button button-primary" onClick={() => setModal("station")}><Plus size={17} /> Add station</button>}</div>
         <section className="metrics-grid compact-metrics"><article className="metric-card compact"><span className="metric-label">Active stations</span><strong>{visibleStations.length}</strong><span className="compact-caption">Across Kenya</span></article><article className="metric-card compact"><span className="metric-label">Awaiting collection</span><strong>{pickupCount}</strong><span className="compact-caption">{activeUser.station}</span></article><article className="metric-card compact"><span className="metric-label">Collected today</span><strong>{userRole === "Administrator" ? 64 : 24}</strong><span className="compact-caption">↑ 12% vs yesterday</span></article><article className="metric-card compact"><span className="metric-label">Capacity used</span><strong>{Math.round(visibleStations.reduce((sum, station) => sum + station.parcels, 0) / Math.max(1, visibleStations.reduce((sum, station) => sum + station.capacity, 0)) * 100)}%</strong><span className="compact-caption">Healthy utilization</span></article></section>
         <section className="station-cards">{visibleStations.map((station, index) => {
           const stationShipments = shipments.filter((shipment) => shipment.station === station.name);
           const arrivals = stationShipments.filter((shipment) => shipment.status === "At pickup station");
-          return <article className="panel station-card" key={station.name}><div className="station-card-top"><span className="large-station-icon"><Warehouse size={20} /></span><button className="icon-button" aria-label={`Open report for ${station.name}`} onClick={() => openReport("stations")}><BarChart3 size={18} /></button></div><div className="station-card-title"><div><h2>{station.name}</h2><p><MapPin size={13} />{station.location}</p></div><select className={`station-status-select ${station.status.toLowerCase()}`} aria-label={`Set ${station.name} status`} value={station.status} onChange={(event) => setStations((current) => current.map((item) => item.name === station.name ? { ...item, status: event.target.value as Station["status"] } : item))}><option>Open</option><option>Busy</option><option>Closed</option></select></div><div className="station-manager"><span className="avatar avatar-small">{initialFor(station.manager)}</span><span>Managed by <strong>{station.manager}</strong></span></div><div className="station-capacity"><div><span>Station capacity</span><strong>{station.parcels} <small>/ {station.capacity}</small></strong></div><div className="load-track"><i style={{ width: `${station.parcels / station.capacity * 100}%` }} /></div></div><div className="station-card-stats"><div><span>Awaiting pickup</span><strong>{arrivals.length}</strong></div><div><span>Collected today</span><strong>{[24, 18, 14, 8][index % 4]}</strong></div></div><div className="station-card-footer"><span className="station-open"><i /> {station.status === "Closed" ? "Currently closed" : "Open until 8:00 PM"}</span><button className="text-button" onClick={() => { setSearch(station.name); setStatusFilter("At pickup station"); setActivePage("Shipments"); }}>View parcels <ArrowRight size={13} /></button></div></article>;
+          return <article className="panel station-card" key={station.name}><div className="station-card-top"><span className="large-station-icon"><Warehouse size={20} /></span><button className="icon-button" aria-label={`Open report for ${station.name}`} onClick={() => openReport("stations")}><BarChart3 size={18} /></button></div><div className="station-card-title"><div><h2>{station.name}</h2><p><MapPin size={13} />{station.location}</p></div><CustomSelect className={`station-status-select ${station.status.toLowerCase()}`} ariaLabel={`Set ${station.name} status`} value={station.status} options={["Open", "Busy", "Closed"]} onChange={(nextStatus) => setStations((current) => current.map((item) => item.name === station.name ? { ...item, status: nextStatus as Station["status"] } : item))} /></div><div className="station-manager"><span className="avatar avatar-small">{initialFor(station.manager)}</span><span>Managed by <strong>{station.manager}</strong></span></div><div className="station-capacity"><div><span>Station capacity</span><strong>{station.parcels} <small>/ {station.capacity}</small></strong></div><div className="load-track"><i style={{ width: `${station.parcels / station.capacity * 100}%` }} /></div></div><div className="station-card-stats"><div><span>Awaiting pickup</span><strong>{arrivals.length}</strong></div><div><span>Collected today</span><strong>{[24, 18, 14, 8][index % 4]}</strong></div></div><div className="station-card-footer"><span className="station-open"><i /> {station.status === "Closed" ? "Currently closed" : "Open until 8:00 PM"}</span><button className="text-button" onClick={() => { setSearch(station.name); setStatusFilter("At pickup station"); setActivePage("Shipments"); }}>View parcels <ArrowRight size={13} /></button></div></article>;
         })}</section>
         <section className="panel recent-panel station-arrivals"><div className="panel-heading"><div><h2>Ready for collection</h2><p>Update a parcel when the recipient picks it up.</p></div><button className="button button-outline button-small" onClick={() => { setStatusFilter("At pickup station"); navigate("Shipments"); }}>View all parcels <ArrowRight size={14} /></button></div><div className="table-scroll"><table className="shipment-table"><thead><tr><th>Waybill</th><th>Recipient</th><th>Pickup station</th><th>Arrived</th><th>Status</th><th>Action</th></tr></thead><tbody>{visibleShipments.filter((shipment) => shipment.status === "At pickup station").map((shipment) => <tr key={shipment.id}><td><button className="waybill-link" onClick={() => setSelectedShipment(shipment)}>{shipment.id}</button></td><td className="strong-cell">{shipment.recipient}</td><td>{shipment.station}</td><td className="muted-cell">{shipment.date}</td><td><StatusBadge status={shipment.status} /></td><td><button className="button button-outline button-small collect-button" onClick={() => updateShipmentStatus(shipment.id, "Delivered")}><Check size={14} /> Mark collected</button></td></tr>)}{pickupCount === 0 && <tr><td className="empty-row" colSpan={6}>No parcels awaiting collection right now.</td></tr>}</tbody></table></div></section>
       </>
@@ -586,7 +635,7 @@ export default function Home() {
           </div>
         </div>
         <section className="metrics-grid"><article className="metric-card"><div className="metric-top"><IconBadge><Package size={18} /></IconBadge><span className="trend positive"><ArrowUpRight size={14} /> 12.8%</span></div><p className="metric-label">Shipments processed</p><div className="metric-value">1,248<span className="metric-unit">this month</span></div><div className="metric-bottom"><span>vs. last month</span></div></article><article className="metric-card"><div className="metric-top"><IconBadge tone="green"><Check size={18} /></IconBadge><span className="trend positive"><ArrowUpRight size={14} /> 4.6%</span></div><p className="metric-label">On-time delivery</p><div className="metric-value">98.4<span className="metric-unit">%</span></div><div className="metric-bottom"><span>Target: 96%</span><span className="goal-track"><i /></span></div></article><article className="metric-card"><div className="metric-top"><IconBadge tone="orange"><Clock3 size={18} /></IconBadge><span className="trend positive"><ArrowDown size={14} /> 8.2%</span></div><p className="metric-label">Avg. delivery time</p><div className="metric-value">1.8<span className="metric-unit">days</span></div><div className="metric-bottom"><span>0.2 days faster</span></div></article><article className="metric-card"><div className="metric-top"><IconBadge tone="purple"><Activity size={18} /></IconBadge><span className="trend neutral">This month</span></div><p className="metric-label">Shipment exceptions</p><div className="metric-value">{delayed + 16}<span className="metric-unit">shipments</span></div><div className="metric-bottom"><span>{delayed} require attention</span></div></article></section>
-        <section className="dashboard-grid analytics-grid"><article className="panel volume-panel"><div className="panel-heading"><div><h2>Delivery performance</h2><p>Shipment volume and on-time delivery</p></div><button className="select-button" onClick={() => setPeriod(period === "Last 7 days" ? "Last 30 days" : "Last 7 days")}><CalendarDays size={15} />{period}<ChevronDown size={14} /></button></div><div className="chart-summary"><div><span className="summary-label">Successful deliveries</span><strong>98.4%</strong><span className="summary-change"><ArrowUpRight size={14} /> 4.6% <span>vs. previous period</span></span></div></div><div className="chart-area analytics-chart"><div className="chart-y-labels"><span>100%</span><span>80%</span><span>60%</span><span>40%</span><span>20%</span><span>0%</span></div><div className="chart-plot"><div className="chart-grid-lines"><i /><i /><i /><i /><i /><i /></div><svg className="line-chart" viewBox="0 0 720 210" preserveAspectRatio="none"><path d="M0 102 C42 96 53 73 102 81 S160 92 206 70 S263 79 310 67 S362 94 412 60 S466 72 516 48 S570 73 620 41 S676 48 720 23" fill="none" stroke="#2855d9" strokeWidth="3" vectorEffect="non-scaling-stroke" /><path d="M0 134 C42 129 54 122 102 126 S160 138 206 115 S264 124 310 102 S364 116 412 91 S468 112 516 83 S571 99 620 75 S676 83 720 60" fill="none" stroke="#31a77a" strokeWidth="2" strokeDasharray="5 6" vectorEffect="non-scaling-stroke" /></svg><div className="chart-x-labels"><span>Feb 12</span><span>Feb 13</span><span>Feb 14</span><span>Feb 15</span><span>Feb 16</span><span>Feb 17</span><span>Feb 18</span></div></div></div><div className="analytics-legend"><span><i className="legend-blue" /> Shipments</span><span><i className="legend-green" /> On-time delivery</span></div></article><article className="panel route-panel"><div className="panel-heading"><div><h2>Top routes</h2><p>Highest volume corridors</p></div><button className="icon-button" aria-label="More options"><Ellipsis size={20} /></button></div>{[["Nairobi", "Mombasa", "384", "92%"], ["Nairobi", "Kisumu", "246", "88%"], ["Nairobi", "Eldoret", "192", "76%"], ["Nakuru", "Nairobi", "148", "64%"]].map((route, index) => <div className="route-performance" key={route[0] + route[1]}><div className="route-rank">0{index + 1}</div><div className="route-detail"><div><strong>{route[0]} <ArrowRight size={12} /> {route[1]}</strong><span>{route[2]} shipments</span></div><div className="load-track"><i style={{ width: route[3] }} /></div></div><strong className="route-percent">{route[3]}</strong></div>)}</article></section>
+        <section className="dashboard-grid analytics-grid"><article className="panel volume-panel"><div className="panel-heading"><div><h2>Delivery performance</h2><p>Shipment volume and on-time delivery</p></div><button className="select-button" onClick={() => setPeriod(period === "Last 7 days" ? "Last 30 days" : "Last 7 days")}><CalendarDays size={15} />{period}<ChevronDown size={14} /></button></div><div className="chart-summary"><div><span className="summary-label">Successful deliveries</span><strong>98.4%</strong><span className="summary-change"><ArrowUpRight size={14} /> 4.6% <span>vs. previous period</span></span></div></div><div className="chart-area analytics-chart"><div className="chart-y-labels"><span>100%</span><span>80%</span><span>60%</span><span>40%</span><span>20%</span><span>0%</span></div><div className="chart-plot"><div className="chart-grid-lines"><i /><i /><i /><i /><i /><i /></div><svg className="line-chart" viewBox="0 0 720 210" preserveAspectRatio="none"><path d="M0 102 C42 96 53 73 102 81 S160 92 206 70 S263 79 310 67 S362 94 412 60 S466 72 516 48 S570 73 620 41 S676 48 720 23" fill="none" stroke="#62b900" strokeWidth="3" vectorEffect="non-scaling-stroke" /><path d="M0 134 C42 129 54 122 102 126 S160 138 206 115 S264 124 310 102 S364 116 412 91 S468 112 516 83 S571 99 620 75 S676 83 720 60" fill="none" stroke="#0a3154" strokeWidth="2" strokeDasharray="5 6" vectorEffect="non-scaling-stroke" /></svg><div className="chart-x-labels"><span>Feb 12</span><span>Feb 13</span><span>Feb 14</span><span>Feb 15</span><span>Feb 16</span><span>Feb 17</span><span>Feb 18</span></div></div></div><div className="analytics-legend"><span><i className="legend-blue" /> Shipments</span><span><i className="legend-green" /> On-time delivery</span></div></article><article className="panel route-panel"><div className="panel-heading"><div><h2>Top routes</h2><p>Highest volume corridors</p></div><button className="icon-button" aria-label="More options"><Ellipsis size={20} /></button></div>{[["Nairobi", "Mombasa", "384", "92%"], ["Nairobi", "Kisumu", "246", "88%"], ["Nairobi", "Eldoret", "192", "76%"], ["Nakuru", "Nairobi", "148", "64%"]].map((route, index) => <div className="route-performance" key={route[0] + route[1]}><div className="route-rank">0{index + 1}</div><div className="route-detail"><div><strong>{route[0]} <ArrowRight size={12} /> {route[1]}</strong><span>{route[2]} shipments</span></div><div className="load-track"><i style={{ width: route[3] }} /></div></div><strong className="route-percent">{route[3]}</strong></div>)}</article></section>
         <section className="panel recent-panel"><div className="panel-heading"><div><h2>Shipment summary</h2><p>Based on your current operational data</p></div><span className="analytics-period">{period}</span></div><div className="report-summary-grid"><button onClick={() => openReport("shipments")}><span>Total active records</span><strong>{total}</strong><small>Open shipment report</small></button><button onClick={() => openReport("shipments")}><span>Delivered shipments</span><strong>{delivered}</strong><small>Open performance report</small></button><button onClick={() => openReport("revenue")}><span>Service revenue</span><strong>{formatCurrency(visibleRevenue)}</strong><small>Open revenue report</small></button><button onClick={() => openReport("exceptions")}><span>Exceptions</span><strong className="orange-number">{delayed}</strong><small>Open exceptions report</small></button></div></section>
       </>
     );
@@ -602,7 +651,7 @@ export default function Home() {
     if (!selectedReport) {
       return (
         <>
-          <div className="welcome-row page-title-row"><div><p className="eyebrow">Insights / Reports</p><h1>Operational reports</h1><p className="page-intro">{userRole === "Administrator" ? "Open detailed reports for every station in the network." : `Reports are scoped to ${clerkStation}.`}</p></div><button className="button button-outline" onClick={exportAnalytics}><Download size={16} /> Export data</button></div>
+          <div className="welcome-row page-title-row"><div><p className="eyebrow">Insights / Reports</p><h1>Operational reports</h1><p className="page-intro">{userRole === "Administrator" ? "Open detailed reports for every station in the network." : `Reports are scoped to ${selectedStation}.`}</p></div><button className="button button-outline" onClick={exportAnalytics}><Download size={16} /> Export data</button></div>
           <section className="report-card-grid">
             {reports.map((report) => {
               const Icon = report.icon;
@@ -639,7 +688,7 @@ export default function Home() {
     const activeDispatches = visibleShipments.filter((shipment) => shipment.status !== "Delivered");
     return (
       <>
-        <div className="welcome-row page-title-row"><div><p className="eyebrow">Operations / Dispatch</p><h1>Dispatch board</h1><p className="page-intro">Monitor active movements, arrivals and delivery exceptions.</p></div><button className="button button-primary" onClick={() => setModal("shipment")}><Plus size={16} /> New shipment</button></div>
+        <div className="welcome-row page-title-row"><div><p className="eyebrow">Operations / Live network</p><h1>Operations</h1><p className="page-intro">Monitor active movements, arrivals and delivery exceptions.</p></div><button className="button button-primary" onClick={() => setModal("shipment")}><Plus size={16} /> New shipment</button></div>
         <div className="metrics-grid compact-metrics"><article className="metric-card compact"><span className="metric-label">Active dispatches</span><strong>{activeDispatches.length}</strong><span className="compact-caption">{activeUser.station}</span></article><article className="metric-card compact"><span className="metric-label">In transit</span><strong>{visibleShipments.filter((item) => item.status === "In transit").length}</strong><span className="compact-caption">On Kenyan routes</span></article><article className="metric-card compact"><span className="metric-label">At station</span><strong>{pickupCount}</strong><span className="compact-caption">Ready for collection</span></article><article className="metric-card compact"><span className="metric-label">Delayed</span><strong className="orange-number">{visibleShipments.filter((item) => item.status === "Delayed").length}</strong><span className="compact-caption">Escalate today</span></article></div>
         <section className="panel full-table-panel"><div className="panel-heading"><div><h2>Live movement queue</h2><p>Update a shipment by opening its waybill.</p></div><button className="text-button" onClick={() => openReport("exceptions")}>View exception report <ArrowRight size={13} /></button></div>{renderShipmentTable(activeDispatches)}</section>
       </>
@@ -657,11 +706,44 @@ export default function Home() {
   }
 
   function renderFinance() {
+    const financeTitle = activePage === "Finance & Accounting" ? "Accounting & Finance Management" : activePage;
+    const financeIntro = activePage === "Invoices"
+      ? "Create, issue and monitor customer invoices."
+      : activePage === "Payouts"
+        ? "Review courier earnings and payout status."
+        : activePage === "Reconciliation"
+          ? "Match collections, invoices and courier payments."
+          : "Revenue, billing, payouts and financial performance.";
+    const invoices = visibleShipments.slice(0, 5);
+    const courierPayouts = [
+      ["James Mwangi", "48", "105,600", "Paid"],
+      ["Stella Wambui", "42", "92,400", "Paid"],
+      ["Peter Mutiso", "39", "85,800", "Processing"],
+      ["Grace Njeri", "37", "81,400", "Paid"],
+    ];
+
     return (
       <>
-        <div className="welcome-row page-title-row"><div><p className="eyebrow">Finance / Revenue</p><h1>Finance</h1><p className="page-intro">Track courier service revenue in Kenyan shillings.</p></div><button className="button button-outline" onClick={() => openReport("revenue")}><BarChart3 size={16} /> Revenue report</button></div>
-        <section className="station-report-grid"><div className="station-report-item"><span>Gross service revenue</span><strong>{formatCurrency(visibleRevenue)}</strong><small>{activeUser.station}</small></div><div className="station-report-item"><span>Average shipment value</span><strong>{formatCurrency(visibleShipments.length ? visibleRevenue / visibleShipments.length : 0)}</strong><small>Per shipment</small></div><div className="station-report-item"><span>Completed revenue</span><strong>{formatCurrency(visibleShipments.filter((item) => item.status === "Delivered").reduce((sum, item) => sum + item.amount, 0))}</strong><small>Delivered shipments</small></div><div className="station-report-item"><span>Currency</span><strong>KES</strong><small>Kenyan shilling</small></div></section>
-        <section className="panel full-table-panel"><div className="panel-heading"><div><h2>Recent transactions</h2><p>Shipment service charges recorded in KES.</p></div></div>{renderShipmentTable(visibleShipments)}</section>
+        <div className="welcome-row page-title-row"><div><p className="eyebrow">Finance & Accounting / {activePage}</p><h1>{financeTitle}</h1><p className="page-intro">{financeIntro}</p></div><button className="button button-primary" onClick={() => activePage === "Invoices" ? setToast("New invoice workflow opened") : openReport("revenue")}>{activePage === "Invoices" ? <Plus size={16} /> : <BarChart3 size={16} />}{activePage === "Invoices" ? "Create invoice" : "Financial report"}</button></div>
+        <nav className="finance-tabs" aria-label="Finance pages">
+          {["Finance & Accounting", "Invoices", "Payouts", "Reconciliation"].map((page) => <button key={page} className={activePage === page ? "active" : ""} onClick={() => navigate(page)}>{page === "Finance & Accounting" ? "Overview" : page}</button>)}
+        </nav>
+        <section className="station-report-grid finance-kpis">
+          <div className="station-report-item"><span>Total revenue (MTD)</span><strong>{formatCurrency(visibleRevenue)}</strong><small>↑ 12.8% vs last month</small></div>
+          <div className="station-report-item"><span>Invoices issued</span><strong>{visibleShipments.length}</strong><small>↑ 9.4%</small></div>
+          <div className="station-report-item"><span>Customer payments</span><strong>{formatCurrency(visibleRevenue * .95)}</strong><small>95% collection rate</small></div>
+          <div className="station-report-item"><span>Courier payouts</span><strong>{formatCurrency(visibleRevenue * .26)}</strong><small>↑ 6.7%</small></div>
+          <div className="station-report-item"><span>Reconciliation</span><strong>98.6%</strong><small>Matched</small></div>
+        </section>
+        {activePage === "Payouts" ? (
+          <section className="panel full-table-panel"><div className="panel-heading finance-panel-heading"><div><h2>Courier payout tracking</h2><p>Trips, earnings and current payout status.</p></div><div className="panel-actions"><button className="button button-outline" onClick={() => setToast("Payout schedule exported")}><Download size={15} /> Export</button><button className="button button-primary" onClick={() => setToast("KES 5,421,200 payout batch submitted")}><CreditCard size={15} /> Process payouts</button></div></div><div className="table-scroll"><table className="shipment-table"><thead><tr><th>Courier</th><th>Trips</th><th>Earnings (KES)</th><th>Bank account</th><th>Payout status</th><th>Action</th></tr></thead><tbody>{courierPayouts.map((row, index) => <tr key={row[0]}><td className="strong-cell">{row[0]}</td><td>{row[1]}</td><td className="strong-cell">{(Number(row[2].replace(",", "")) * 10).toLocaleString()}</td><td>•••• {["4821", "7014", "2940", "6385"][index]}</td><td><StatusBadge status={row[3]} /></td><td><button className="table-action" onClick={() => setToast(`${row[0]} payout details opened`)}>Review</button></td></tr>)}</tbody></table></div></section>
+        ) : activePage === "Reconciliation" ? (
+          <><section className="reconciliation-grid"><article className="panel reconciliation-score"><Scale size={28} /><div><span className="mini-label">RECONCILIATION STATUS</span><strong>98.6% Matched</strong><p>12,846 matched transactions · KES 24,310,000</p></div></article><article className="panel reconciliation-list"><div><span>Pending review</span><strong>182</strong></div><div><span>Discrepancies</span><strong>16</strong></div><div><span>Last reconciled</span><strong>Today, 10:42 AM</strong></div><button className="button button-primary" onClick={() => setToast("Reconciliation run completed successfully")}><CheckCheck size={16} /> Reconcile payments</button></article></section><section className="panel full-table-panel reconciliation-table"><div className="panel-heading finance-panel-heading"><div><h2>Items requiring review</h2><p>Unmatched collections and settlement differences.</p></div><button className="button button-outline" onClick={() => setToast("Reconciliation exceptions exported")}><Download size={15} /> Export exceptions</button></div><div className="table-scroll"><table className="shipment-table"><thead><tr><th>Reference</th><th>Source</th><th>Expected</th><th>Received</th><th>Difference</th><th>Action</th></tr></thead><tbody>{[["MPS-248210", "M-Pesa settlement", "2,840,000", "2,815,000", "25,000"], ["BNK-719032", "Bank transfer", "1,260,000", "1,250,000", "10,000"], ["INV-10454", "Customer invoice", "485,000", "480,000", "5,000"]].map((row) => <tr key={row[0]}><td className="waybill-link">{row[0]}</td><td>{row[1]}</td><td>{row[2]}</td><td>{row[3]}</td><td className="orange-number">{row[4]}</td><td><button className="table-action" onClick={() => setToast(`${row[0]} opened for review`)}>Resolve</button></td></tr>)}</tbody></table></div></section></>
+        ) : activePage === "Invoices" ? (
+          <section className="panel full-table-panel"><div className="table-toolbar"><div className="search-field"><Search size={16} /><input placeholder="Search invoice or customer..." value={search} onChange={(event) => setSearch(event.target.value)} /></div><div className="panel-actions"><button className="button button-outline" onClick={() => setToast("Invoice register exported")}><Download size={15} /> Export</button><button className="button button-primary" onClick={() => setToast("New invoice form opened")}><Plus size={15} /> New invoice</button></div></div><div className="table-scroll"><table className="shipment-table"><thead><tr><th>Invoice no.</th><th>Customer</th><th>Service</th><th>Amount (KES)</th><th>Due date</th><th>Status</th><th>Action</th></tr></thead><tbody>{invoices.filter((shipment) => `${shipment.sender} ${shipment.id}`.toLowerCase().includes(search.toLowerCase())).map((shipment, index) => <tr key={shipment.id}><td className="waybill-link">INV-{10456 - index}</td><td className="strong-cell">{shipment.sender}</td><td>{shipment.service}</td><td className="strong-cell">{shipment.amount.toLocaleString()}</td><td>Nov {27 + index}, 2026</td><td><StatusBadge status={index === 2 ? "Processing" : shipment.status === "Delayed" ? "Delayed" : "Delivered"} /></td><td><button className="table-action" onClick={() => setToast(`INV-${10456 - index} opened`)}>View</button></td></tr>)}</tbody></table></div></section>
+        ) : (
+          <section className="panel full-table-panel"><div className="panel-heading finance-panel-heading"><div><h2>Recent financial transactions</h2><p>Shipment service charges recorded in KES.</p></div></div>{renderShipmentTable(visibleShipments)}</section>
+        )}
       </>
     );
   }
@@ -696,7 +778,7 @@ export default function Home() {
     return (
       <>
         <div className="welcome-row page-title-row"><div><p className="eyebrow">Workspace / Preferences</p><h1>Settings</h1><p className="page-intro">Manage your workspace preferences and team access.</p></div></div>
-        <div className="settings-layout"><aside className="panel settings-menu"><button className="settings-link selected"><Settings size={16} /> General</button><button className="settings-link" onClick={() => navigate("Team & roles")}><Users size={16} /> Team & roles</button><button className="settings-link"><Bell size={16} /> Notifications</button><button className="settings-link"><ShieldCheck size={16} /> Security</button></aside><section className="panel settings-content"><div className="settings-section-head"><h2>Workspace profile</h2><p>Update your company information and regional preferences.</p></div><div className="company-profile"><div className="company-mark">N</div><div><strong>Neno Courier Operations</strong><span>Kenya network · Created Jan 2023</span></div><button className="button button-outline button-small" onClick={() => setToast("Workspace profile settings saved.")}>Edit profile</button></div><div className="settings-field"><label>Workspace name</label><input value="Neno Courier Operations" readOnly /></div><div className="settings-two-fields"><div className="settings-field"><label>Default region</label><select defaultValue="Kenya"><option>Kenya</option></select></div><div className="settings-field"><label>Currency</label><select defaultValue="KES · Kenyan Shilling"><option>KES · Kenyan Shilling</option></select></div></div><div className="settings-divider" /><div className="settings-section-head"><h2>Team members</h2><p>People with access to this operations workspace.</p></div>{[["Brian Mwangi", "brian@neno.co.ke", "Admin"], ["Alice Wanjiru", "alice@neno.co.ke", "Station clerk"], ["Joseph Otieno", "joseph@neno.co.ke", "Transporter"]].map((person) => <div className="team-row" key={person[1]}><span className="avatar">{initialFor(person[0])}</span><div><strong>{person[0]}</strong><span>{person[1]}</span></div><span className="role-pill">{person[2]}</span></div>)}</section></div>
+        <div className="settings-layout"><aside className="panel settings-menu"><button className="settings-link selected"><Settings size={16} /> General</button><button className="settings-link" onClick={() => navigate("Team & roles")}><Users size={16} /> Team & roles</button><button className="settings-link"><Bell size={16} /> Notifications</button><button className="settings-link"><ShieldCheck size={16} /> Security</button></aside><section className="panel settings-content"><div className="settings-section-head"><h2>Workspace profile</h2><p>Update your company information and regional preferences.</p></div><div className="company-profile"><div className="company-mark">N</div><div><strong>Neno Courier Operations</strong><span>Kenya network · Created Jan 2023</span></div><button className="button button-outline button-small" onClick={() => setToast("Workspace profile settings saved.")}>Edit profile</button></div><div className="settings-field"><label>Workspace name</label><input value="Neno Courier Operations" readOnly /></div><div className="settings-two-fields"><div className="settings-field"><label>Default region</label><CustomSelect ariaLabel="Default region" defaultValue="Kenya" options={["Kenya"]} /></div><div className="settings-field"><label>Currency</label><CustomSelect ariaLabel="Currency" defaultValue="KES · Kenyan Shilling" options={["KES · Kenyan Shilling"]} /></div></div><div className="settings-divider" /><div className="settings-section-head"><h2>Team members</h2><p>People with access to this operations workspace.</p></div>{[["Brian Mwangi", "brian@neno.co.ke", "Admin"], ["Alice Wanjiru", "alice@neno.co.ke", "Station clerk"], ["Joseph Otieno", "joseph@neno.co.ke", "Transporter"]].map((person) => <div className="team-row" key={person[1]}><span className="avatar">{initialFor(person[0])}</span><div><strong>{person[0]}</strong><span>{person[1]}</span></div><span className="role-pill">{person[2]}</span></div>)}</section></div>
       </>
     );
   }
@@ -704,17 +786,20 @@ export default function Home() {
   function renderPage() {
     if (selectedShipment) {
       const shipment = shipments.find((item) => item.id === selectedShipment.id) ?? selectedShipment;
-      return <section className="panel detail-panel"><button className="back-link" onClick={() => setSelectedShipment(null)}><ChevronLeft size={16} /> Back to {activePage === "Overview" ? "overview" : "shipments"}</button><div className="detail-heading"><div><span className="eyebrow">SHIPMENT DETAILS</span><h1>{shipment.id}</h1><p>Created {shipment.date}</p></div><StatusBadge status={shipment.status} /></div><div className="detail-route"><div><span>FROM</span><strong>{shipment.from}</strong><small>{shipment.sender}</small></div><div className="route-line"><i /><ArrowRight size={16} /><i /></div><div><span>TO</span><strong>{shipment.to}</strong><small>{shipment.recipient}</small></div></div><div className="detail-summary"><div><span>Service</span><strong>{shipment.service}</strong></div><div><span>Amount</span><strong>{formatCurrency(shipment.amount)}</strong></div><div><span>Pickup station</span><strong>{shipment.station}</strong></div><div><span>Waybill</span><strong>{shipment.id}</strong></div></div><div className="detail-actions"><button className="button button-outline" onClick={() => showTracking(shipment.id)}><Eye size={16} /> Public tracking view</button><label className="select-button"><Activity size={15} /><select aria-label="Update shipment status" value={shipment.status} onChange={(event) => updateShipmentStatus(shipment.id, event.target.value as Status)}>{statusOptions.map((status) => <option key={status}>{status}</option>)}</select><ChevronDown size={14} /></label></div><div className="detail-history"><h2>Shipment history</h2><div className="timeline">{shipment.events.map((event, index) => <div className={`timeline-event ${index === 0 ? "latest" : ""}`} key={`${event.status}-${event.time}`}><span className="timeline-dot">{index === 0 && <i />}</span><div><div className="timeline-event-heading"><strong>{event.status}</strong><span>{event.time}</span></div><p>{event.detail}</p><span className="timeline-location"><MapPin size={12} />{event.location}</span></div></div>)}</div></div></section>;
+      return <section className="panel detail-panel"><button className="back-link" onClick={() => setSelectedShipment(null)}><ChevronLeft size={16} /> Back to {activePage === "Command Centre" ? "command centre" : "shipments"}</button><div className="detail-heading"><div><span className="eyebrow">SHIPMENT DETAILS</span><h1>{shipment.id}</h1><p>Created {shipment.date}</p></div><StatusBadge status={shipment.status} /></div><div className="detail-route"><div><span>FROM</span><strong>{shipment.from}</strong><small>{shipment.sender}</small></div><div className="route-line"><i /><ArrowRight size={16} /><i /></div><div><span>TO</span><strong>{shipment.to}</strong><small>{shipment.recipient}</small></div></div><div className="detail-summary"><div><span>Service</span><strong>{shipment.service}</strong></div><div><span>Amount</span><strong>{formatCurrency(shipment.amount)}</strong></div><div><span>Pickup station</span><strong>{shipment.station}</strong></div><div><span>Waybill</span><strong>{shipment.id}</strong></div></div><div className="detail-actions"><button className="button button-outline" onClick={() => showTracking(shipment.id)}><Eye size={16} /> Public tracking view</button><div className="detail-status-control"><Activity size={15} /><CustomSelect ariaLabel="Update shipment status" value={shipment.status} onChange={(nextStatus) => updateShipmentStatus(shipment.id, nextStatus as Status)} options={statusOptions} /></div></div><div className="detail-history"><h2>Shipment history</h2><div className="timeline">{shipment.events.map((event, index) => <div className={`timeline-event ${index === 0 ? "latest" : ""}`} key={`${event.status}-${event.time}`}><span className="timeline-dot">{index === 0 && <i />}</span><div><div className="timeline-event-heading"><strong>{event.status}</strong><span>{event.time}</span></div><p>{event.detail}</p><span className="timeline-location"><MapPin size={12} />{event.location}</span></div></div>)}</div></div></section>;
     }
     switch (activePage) {
       case "Shipments": return renderShipments();
       case "Pickup stations": return renderStations();
-      case "Dispatch board": return renderDispatchBoard();
+      case "Operations": return renderDispatchBoard();
       case "Track shipment": return renderTracking();
       case "Customers": return renderCustomers();
       case "Reports": return renderReports();
       case "Analytics": return renderAnalytics();
-      case "Finance": return renderFinance();
+      case "Finance & Accounting":
+      case "Invoices":
+      case "Payouts":
+      case "Reconciliation": return renderFinance();
       case "Team & roles": return userRole === "Administrator" ? renderTeam() : renderSettings();
       case "Notifications": return renderNotifications();
       case "Settings": return renderSettings();
@@ -722,24 +807,28 @@ export default function Home() {
     }
   }
 
-  const navGroups = [
-    { label: "WORKSPACE", items: [{ label: "Overview", icon: Activity }, { label: "Dispatch board", icon: ClipboardList }] },
+  const navGroups = userRole === "Administrator" ? [
+    { label: "WORKSPACE", items: [{ label: "Command Centre", icon: Activity }, { label: "Operations", icon: ClipboardList }] },
     { label: "OPERATIONS", items: [{ label: "Shipments", icon: Package, count: String(visibleShipments.length) }, { label: "Pickup stations", icon: Warehouse }, { label: "Track shipment", icon: MapPin }, { label: "Customers", icon: Contact }] },
-    { label: "INSIGHTS", items: [{ label: "Reports", icon: BarChart3 }, { label: "Analytics", icon: FileText }, { label: "Finance", icon: CircleDollarSign }, { label: "Notifications", icon: Bell, count: unreadCount ? String(unreadCount) : undefined }] },
-    { label: "ADMIN", items: [...(userRole === "Administrator" ? [{ label: "Team & roles", icon: UserCog }] : []), { label: "Settings", icon: Settings }] },
+    { label: "FINANCE", items: [{ label: "Finance & Accounting", icon: CircleDollarSign }, { label: "Invoices", icon: FileText }, { label: "Payouts", icon: CreditCard }, { label: "Reconciliation", icon: Scale }] },
+    { label: "INSIGHTS", items: [{ label: "Reports", icon: BarChart3 }, { label: "Analytics", icon: FileText }, { label: "Notifications", icon: Bell, count: unreadCount ? String(unreadCount) : undefined }] },
+    { label: "ADMIN", items: [{ label: "Team & roles", icon: UserCog }, { label: "Settings", icon: Settings }] },
+  ] : [
+    { label: selectedStation.toUpperCase(), items: [{ label: "Pickup stations", icon: Warehouse }, { label: "Shipments", icon: Package, count: String(visibleShipments.length) }, { label: "Track shipment", icon: MapPin }, { label: "Customers", icon: Contact }] },
+    { label: "STATION DESK", items: [{ label: "Notifications", icon: Bell, count: unreadCount ? String(unreadCount) : undefined }, { label: "Settings", icon: Settings }] },
   ];
 
   return (
     <div className={`app-shell ${mobileNavOpen ? "nav-open" : ""}`}>
       {mobileNavOpen && <button className="mobile-backdrop" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} />}
       <aside className="sidebar">
-        <div className="brand-lockup"><div className="brand-symbol"><span /><span /><span /><span /></div><div><strong>neno<span>.</span></strong><small>COURIER & LOGISTICS</small></div><button className="sidebar-collapse" aria-label="Collapse navigation"><Menu size={17} /></button></div>
-        <button className="workspace-switch"><span className="workspace-icon">N</span><span><strong>Neno Operations</strong><small>Kenya courier network</small></span><ChevronDown size={15} /></button>
+        <div className="brand-lockup"><div className="brand-symbol"><span /><span /></div><div className="brand-copy"><strong>Neno</strong><strong>Courier</strong></div><button className="sidebar-collapse" aria-label="Collapse navigation"><Menu size={17} /></button></div>
+        <div className="workspace-picker"><button className="workspace-switch" aria-expanded={workspaceOpen} onClick={() => setWorkspaceOpen(!workspaceOpen)}><span className="workspace-icon">{userRole === "Administrator" ? "HQ" : initialFor(selectedStation)}</span><span><strong>{userRole === "Administrator" ? "Operations HQ" : selectedStation}</strong><small>{userRole === "Administrator" ? "Kenya courier network" : "Pickup station workspace"}</small></span><ChevronDown size={15} /></button>{workspaceOpen && <div className="workspace-menu"><button className={userRole === "Administrator" ? "selected" : ""} onClick={() => { setUserRole("Administrator"); setActivePage("Command Centre"); setWorkspaceOpen(false); }}><span className="workspace-icon">HQ</span><span><strong>Operations HQ</strong><small>Administrator workspace</small></span>{userRole === "Administrator" && <Check size={14} />}</button>{stations.map((station) => <button key={station.name} className={userRole === "Station clerk" && selectedStation === station.name ? "selected" : ""} onClick={() => { setSelectedStation(station.name); setUserRole("Station clerk"); setActivePage("Pickup stations"); setWorkspaceOpen(false); setSelectedShipment(null); }}><span className="workspace-icon">{initialFor(station.name)}</span><span><strong>{station.name}</strong><small>{station.location}</small></span>{userRole === "Station clerk" && selectedStation === station.name && <Check size={14} />}</button>)}</div>}</div>
         <nav className="primary-nav">{navGroups.map((group) => <div className="nav-group" key={group.label}><span className="nav-label">{group.label}</span>{group.items.map((item) => { const Icon = item.icon; return <button key={item.label} className={`nav-item ${activePage === item.label && !selectedShipment ? "active" : ""}`} onClick={() => navigate(item.label)}><Icon size={17} strokeWidth={1.8} /><span>{item.label}</span>{item.count && <i className={item.label === "Notifications" ? "nav-count notification-count" : "nav-count"}>{item.count}</i>}</button>; })}</div>)}</nav>
-        <div className="sidebar-bottom"><div className="sidebar-help"><span className="help-spark"><Zap size={15} fill="currentColor" /></span><strong>Need a hand?</strong><p>Our team is here to help you keep things moving.</p><button onClick={() => setToast("Reach our team at support@neno.co.ke")}>Visit help center <ArrowRight size={13} /></button></div><button className="user-profile">{userRole === "Administrator" ? <Image className="avatar user-avatar" src={profileImageUrl} width={34} height={34} alt="Brian Mwangi" /> : <span className="avatar user-avatar">{initialFor(activeUser.name)}</span>}<span><strong>{activeUser.name}</strong><small>{activeUser.role}{userRole === "Station clerk" ? ` · ${clerkStation}` : ""}</small></span><MoreHorizontal size={19} /></button></div>
+        <div className="sidebar-bottom"><div className="sidebar-help"><span className="help-spark"><Zap size={15} fill="currentColor" /></span><strong>Need a hand?</strong><p>Our team is here to help you keep things moving.</p><button onClick={() => setToast("Reach our team at support@neno.co.ke")}>Visit help center <ArrowRight size={13} /></button></div><button className="user-profile" onClick={() => navigate("Settings")}>{userRole === "Administrator" ? <Image className="avatar user-avatar" src={profileImageUrl} width={34} height={34} alt="Brian Mwangi" /> : <span className="avatar user-avatar">{initialFor(activeUser.name)}</span>}<span><strong>{activeUser.name}</strong><small>{activeUser.role}{userRole === "Station clerk" ? ` · ${selectedStation}` : ""}</small></span><MoreHorizontal size={19} /></button></div>
       </aside>
       <main className="main-column">
-        <header className="topbar"><div className="topbar-left"><button className="mobile-menu icon-button" aria-label="Open navigation" onClick={() => setMobileNavOpen(true)}><Menu size={20} /></button><div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{selectedShipment ? "Shipment details" : activePage}</strong></div></div><div className="topbar-actions"><div className="global-search"><Search size={16} /><input placeholder="Search shipments, customers and stations..." value={search} onChange={(event) => { setSearch(event.target.value); if (event.target.value) setActivePage("Shipments"); }} /><kbd>⌘ K</kbd></div>{userRole === "Station clerk" && <span className="station-context"><Warehouse size={15} /><span>{clerkStation}</span></span>}<select className="role-select" aria-label="Preview workspace role" value={userRole} onChange={(event) => { const role = event.target.value as UserRole; setUserRole(role); setSearch(""); setStatusFilter("All status"); setActivePage(role === "Administrator" ? "Overview" : "Pickup stations"); setSelectedReport(null); setSelectedShipment(null); }}><option>Administrator</option><option>Station clerk</option></select><span className="topbar-divider" /><button className="icon-button topbar-help" aria-label="Help" onClick={() => setToast("Our support team is ready at support@neno.co.ke")}><CircleHelp size={18} /></button><div className="notice-wrapper"><button className="icon-button notification-button" aria-label="Notifications" onClick={() => setNoticeOpen(!noticeOpen)}><Bell size={18} />{unreadCount > 0 && <i />}</button>{noticeOpen && <div className="notice-popover"><div className="notice-popover-head"><strong>Notifications</strong><button onClick={markAllRead}>Mark all read</button></div>{notices.slice(0, 3).map((notice) => <button className="notice-popover-row" key={notice.id} onClick={() => { navigate("Notifications"); setNoticeOpen(false); }}><span className={`notice-mini-icon ${notice.kind}`}><Bell size={14} /></span><span><strong>{notice.title}</strong><small>{notice.time}</small></span>{notice.unread && <i />}</button>)}<button className="notice-view-all" onClick={() => { navigate("Notifications"); setNoticeOpen(false); }}>View all notifications <ArrowRight size={13} /></button></div>}</div><span className="topbar-divider" /><button className="topbar-user" onClick={() => navigate("Settings")}>{userRole === "Administrator" ? <Image className="avatar topbar-avatar" src={profileImageUrl} width={29} height={29} alt="Brian Mwangi" /> : <span className="avatar topbar-avatar">{initialFor(activeUser.name)}</span>}<span className="topbar-user-copy"><strong>{activeUser.name}</strong><small>{activeUser.role}</small></span><ChevronDown size={14} /></button></div></header>
+        <header className="topbar"><div className="topbar-left"><button className="mobile-menu icon-button" aria-label="Open navigation" onClick={() => setMobileNavOpen(true)}><Menu size={20} /></button><div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{selectedShipment ? "Shipment details" : activePage}</strong></div></div><div className="topbar-actions"><div className="global-search"><Search size={16} /><input placeholder="Search shipments, customers and stations..." value={search} onChange={(event) => { setSearch(event.target.value); if (event.target.value) setActivePage("Shipments"); }} /><kbd>⌘ K</kbd></div>{userRole === "Station clerk" && <span className="station-context"><Warehouse size={15} /><span>{selectedStation}</span></span>}<CustomSelect className="role-select" ariaLabel="Preview workspace role" value={userRole} options={["Administrator", "Station clerk"]} onChange={(nextRole) => { const role = nextRole as UserRole; setUserRole(role); setSearch(""); setStatusFilter("All status"); setActivePage(role === "Administrator" ? "Command Centre" : "Pickup stations"); setSelectedReport(null); setSelectedShipment(null); }} /><span className="topbar-divider" /><button className="icon-button topbar-help" aria-label="Help" onClick={() => setToast("Our support team is ready at support@neno.co.ke")}><CircleHelp size={18} /></button><div className="notice-wrapper"><button className="icon-button notification-button" aria-label="Notifications" onClick={() => setNoticeOpen(!noticeOpen)}><Bell size={18} />{unreadCount > 0 && <i />}</button>{noticeOpen && <div className="notice-popover"><div className="notice-popover-head"><strong>Notifications</strong><button onClick={markAllRead}>Mark all read</button></div>{notices.slice(0, 3).map((notice) => <button className="notice-popover-row" key={notice.id} onClick={() => { navigate("Notifications"); setNoticeOpen(false); }}><span className={`notice-mini-icon ${notice.kind}`}><Bell size={14} /></span><span><strong>{notice.title}</strong><small>{notice.time}</small></span>{notice.unread && <i />}</button>)}<button className="notice-view-all" onClick={() => { navigate("Notifications"); setNoticeOpen(false); }}>View all notifications <ArrowRight size={13} /></button></div>}</div><span className="topbar-divider" /><button className="topbar-user" onClick={() => navigate("Settings")}>{userRole === "Administrator" ? <Image className="avatar topbar-avatar" src={profileImageUrl} width={29} height={29} alt="Brian Mwangi" /> : <span className="avatar topbar-avatar">{initialFor(activeUser.name)}</span>}<span className="topbar-user-copy"><strong>{userRole === "Administrator" ? "Operations HQ" : selectedStation}</strong><small>{activeUser.role}</small></span><ChevronDown size={14} /></button></div></header>
         <div className={`page-content ${activePage === "Track shipment" ? "tracking-page-content" : ""}`}>{renderPage()}<footer className="app-footer"><span>© {new Date().getFullYear()} Neno Courier & Logistics</span><span><i /> All systems operational</span><button onClick={() => setToast("Neno Courier Operations · Version 1.1.0")}>v1.1.0</button></footer></div>
       </main>
       {modal === "shipment" && (
@@ -755,8 +844,8 @@ export default function Home() {
                 <label>Recipient name<input name="recipient" required placeholder="e.g. Peter Kamau" /></label>
                 <label>Origin city<input name="from" required placeholder="e.g. Nairobi" /></label>
                 <label>Destination city<input name="to" required placeholder="e.g. Mombasa" /></label>
-                <label>Pickup station<select name="station" required defaultValue={userRole === "Station clerk" ? clerkStation : ""}><option value="" disabled>Select station</option>{visibleStations.map((station) => <option key={station.name} disabled={station.status === "Closed"} value={station.name}>{station.name}{station.status === "Closed" ? " · Closed" : ""}</option>)}</select></label>
-                <label>Service type<select name="service" defaultValue="Standard"><option>Standard</option><option>Express</option><option>Same day</option></select></label>
+                <label>Pickup station<CustomSelect name="station" ariaLabel="Pickup station" defaultValue={userRole === "Station clerk" ? selectedStation : ""} options={[{ value: "", label: "Select station", disabled: true }, ...visibleStations.map((station) => ({ value: station.name, label: `${station.name}${station.status === "Closed" ? " · Closed" : ""}`, disabled: station.status === "Closed" }))]} /></label>
+                <label>Service type<CustomSelect name="service" ariaLabel="Service type" defaultValue="Standard" options={["Standard", "Express", "Same day"]} /></label>
                 <label className="full-field">Shipping amount (KES)<input name="amount" type="number" min="100" step="50" required placeholder="e.g. 3,500" /></label>
               </div>
               <div className="modal-info"><ShieldCheck size={16} /><span>A unique waybill number will be generated automatically.</span></div>

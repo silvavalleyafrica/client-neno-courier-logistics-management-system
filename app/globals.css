@@ -279,3 +279,58 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
   .reconciliation-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 420px) { .finance-kpis { grid-template-columns: 1fr; } }
+
+/* ---- Polished controls, workspace switching, and reference logo ---- */
+button { box-shadow: none !important; }
+.button, input, select, .global-search, .search-field, .select-button, .role-select, .station-context, .pagination-button, .tracking-search { border-radius: 999px; }
+.button { padding-left: 16px; padding-right: 16px; }
+.button-primary { background: #69c300; }
+.button-primary:hover { background: #56a500; }
+.nav-item { border-radius: 999px; }
+.workspace-switch { border-radius: 999px; box-shadow: none; }
+.form-grid input, .form-grid select, .settings-field input, .settings-field select { border-radius: 999px; padding-left: 13px; padding-right: 13px; }
+.icon-button, .toast-message > button { border-radius: 50%; }
+
+.brand-lockup { height: 58px; gap: 9px; padding: 0 8px; }
+.brand-symbol { position: relative; display: block; width: 54px; height: 38px; transform: none; flex-shrink: 0; }
+.brand-symbol span { position: absolute; top: 5px; width: 27px; height: 27px; background: transparent; border-top: 8px solid #7bd400; border-right: 8px solid #7bd400; border-radius: 1px; transform: rotate(45deg); }
+.brand-symbol span:nth-child(1) { left: -1px; opacity: 1; }
+.brand-symbol span:nth-child(2) { left: 13px; opacity: 1; }
+.brand-symbol span:nth-child(3) { left: 27px; opacity: 1; }
+.brand-copy { display: grid !important; gap: 0; line-height: .78 !important; transform: skew(-6deg); }
+.brand-copy strong { color: #fff; font-size: 23px; letter-spacing: -1.4px; line-height: .83; font-style: italic; }
+.brand-copy strong + strong { margin-top: 2px; }
+
+.workspace-picker { position: relative; flex-shrink: 0; }
+.workspace-menu { position: absolute; top: calc(100% - 16px); left: 2px; width: calc(100% - 4px); z-index: 45; padding: 7px; border: 1px solid #28516d; border-radius: 15px; background: #082744; box-shadow: 0 16px 34px #020e1d66; }
+.workspace-menu > button { width: 100%; min-height: 48px; display: flex; align-items: center; gap: 8px; padding: 7px; border: 0; border-radius: 11px; color: #d8e4ec; background: transparent; text-align: left; }
+.workspace-menu > button:hover, .workspace-menu > button.selected { background: #ffffff12; color: #fff; }
+.workspace-menu > button > span:nth-child(2) { min-width: 0; flex: 1; display: grid; gap: 3px; }
+.workspace-menu strong, .workspace-menu small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-menu strong { font-size: 10px; }
+.workspace-menu small { color: #91a9ba; font-size: 8px; }
+.workspace-menu > button > svg { color: #78d000; }
+.workspace-menu .workspace-icon { width: 28px; height: 28px; font-size: 8px; }
+
+.primary-nav { margin-right: -14px; padding-right: 14px; padding-bottom: 0; }
+.primary-nav::-webkit-scrollbar { width: 7px; }
+.primary-nav::-webkit-scrollbar-track { background: transparent; }
+.primary-nav::-webkit-scrollbar-thumb { background: #42647d; border: 2px solid #082744; border-radius: 999px; }
+
+.finance-tabs { display: flex; gap: 8px; overflow-x: auto; margin: -7px 0 16px; padding-bottom: 1px; }
+.finance-tabs button { flex: 0 0 auto; min-width: 105px; height: 34px; padding: 0 16px; border: 1px solid transparent; border-radius: 999px; color: #526176; background: transparent; font-weight: 600; }
+.finance-tabs button:hover { color: #18324d; background: #edf2f4; }
+.finance-tabs button.active { color: #173209; background: #70cc00; }
+.panel-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.finance-panel-heading { align-items: center; }
+.table-action { min-width: 62px; height: 26px; padding: 0 10px; border: 1px solid #dbe5d0; border-radius: 999px; color: #4d9200; background: #f5faee; font-size: 9px; font-weight: 700; }
+.table-action:hover { color: #fff; background: #62b900; border-color: #62b900; }
+.reconciliation-table { margin-top: 15px; }
+
+@media (max-width: 760px) {
+  .primary-nav { margin-right: -14px; }
+  .finance-tabs { margin-top: 0; }
+  .finance-panel-heading { align-items: flex-start; }
+  .panel-actions { width: 100%; }
+  .panel-actions .button { flex: 1; }
+}

@@ -103,7 +103,7 @@ const initialShipments: Shipment[] = [
     service: "Express",
     status: "In transit",
     date: "Today, 10:42 AM",
-    amount: 4850,
+    amount: 4850000,
     station: "Mombasa Island",
     events: [
       { status: "In transit", detail: "Departed Nairobi hub", location: "Nairobi, Kenya", time: "Today, 10:42 AM" },
@@ -120,7 +120,7 @@ const initialShipments: Shipment[] = [
     service: "Standard",
     status: "At pickup station",
     date: "Today, 9:18 AM",
-    amount: 3200,
+    amount: 3200000,
     station: "Nairobi CBD",
     events: [
       { status: "At pickup station", detail: "Ready for collection — recipient notified", location: "Nairobi CBD, Kenya", time: "Today, 9:18 AM" },
@@ -137,7 +137,7 @@ const initialShipments: Shipment[] = [
     service: "Same day",
     status: "Delivered",
     date: "Today, 8:54 AM",
-    amount: 1800,
+    amount: 1800000,
     station: "Nairobi CBD",
     events: [
       { status: "Delivered", detail: "Handed to recipient — proof of delivery recorded", location: "Nairobi, Kenya", time: "Today, 8:54 AM" },
@@ -154,7 +154,7 @@ const initialShipments: Shipment[] = [
     service: "Standard",
     status: "Processing",
     date: "Today, 8:30 AM",
-    amount: 3600,
+    amount: 3600000,
     station: "Eldoret Town",
     events: [
       { status: "Processing", detail: "Shipment sorted at origin facility", location: "Nairobi, Kenya", time: "Today, 8:30 AM" },
@@ -170,7 +170,7 @@ const initialShipments: Shipment[] = [
     service: "Express",
     status: "Delayed",
     date: "Yesterday, 6:45 PM",
-    amount: 5200,
+    amount: 5200000,
     station: "Nairobi CBD",
     events: [
       { status: "Delayed", detail: "Weather disruption — new ETA tomorrow by 2 PM", location: "Naivasha, Kenya", time: "Today, 7:05 AM" },
@@ -187,7 +187,7 @@ const initialShipments: Shipment[] = [
     service: "Standard",
     status: "At pickup station",
     date: "Yesterday, 4:12 PM",
-    amount: 2200,
+    amount: 2200000,
     station: "Nairobi CBD",
     events: [
       { status: "At pickup station", detail: "Ready for collection — recipient notified", location: "Nairobi CBD, Kenya", time: "Yesterday, 4:12 PM" },
@@ -212,7 +212,7 @@ const initialNotices: Notice[] = [
 
 const statusOptions: Status[] = ["Processing", "In transit", "At pickup station", "Delivered", "Delayed"];
 const profileImageUrl = "https://images.unsplash.com/photo-1770283556277-812f8b185a64?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxLZW55YW4lMjBtYW4lMjBwcm9mZXNzaW9uYWwlMjBwb3J0cmFpdCUyME5haXJvYml8ZW58MXx8fHwxNzk1MDIyODM5fDA&ixlib=rb-4.1.0&q=80&w=1080";
-const clerkStation = "Nairobi CBD";
+const defaultStation = "Nairobi CBD";
 
 function formatCurrency(value: number) {
   return new Intl.NumberFormat("en-KE", { style: "currency", currency: "KES", maximumFractionDigits: 0 }).format(value);
@@ -262,6 +262,8 @@ export default function Home() {
   const [toast, setToast] = useState("");
   const [userRole, setUserRole] = useState<UserRole>("Administrator");
   const [selectedReport, setSelectedReport] = useState<ReportKey | null>(null);
+  const [selectedStation, setSelectedStation] = useState(defaultStation);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -269,7 +271,10 @@ export default function Home() {
         const saved = window.localStorage.getItem("brian-mwangi-courier-ke-data-v1");
         if (saved) {
           const data = JSON.parse(saved) as { shipments?: Shipment[]; stations?: Station[]; notices?: Notice[] };
-          if (data.shipments) setShipments(data.shipments);
+          if (data.shipments) setShipments(data.shipments.map((shipment) => ({
+            ...shipment,
+            amount: shipment.amount < 100000 ? shipment.amount * 1000 : shipment.amount,
+          })));
           if (data.stations) setStations(data.stations);
           if (data.notices) setNotices(data.notices);
         }
@@ -295,12 +300,12 @@ export default function Home() {
 
   const activeUser = userRole === "Administrator"
     ? { name: "Brian Mwangi", role: "Administrator", station: "All stations" }
-    : { name: "Alice Wanjiru", role: "Station clerk", station: clerkStation };
+    : { name: "Alice Wanjiru", role: "Station clerk", station: selectedStation };
   const visibleShipments = useMemo(
-    () => userRole === "Administrator" ? shipments : shipments.filter((shipment) => shipment.station === clerkStation),
-    [shipments, userRole],
+    () => userRole === "Administrator" ? shipments : shipments.filter((shipment) => shipment.station === selectedStation),
+    [shipments, userRole, selectedStation],
   );
-  const visibleStations = userRole === "Administrator" ? stations : stations.filter((station) => station.name === clerkStation);
+  const visibleStations = userRole === "Administrator" ? stations : stations.filter((station) => station.name === selectedStation);
   const unreadCount = notices.filter((notice) => notice.unread).length;
   const filteredShipments = useMemo(() => visibleShipments.filter((shipment) => {
     const matchesSearch = `${shipment.id} ${shipment.sender} ${shipment.recipient} ${shipment.from} ${shipment.to} ${shipment.station}`.toLowerCase().includes(search.toLowerCase());
@@ -336,8 +341,8 @@ export default function Home() {
   function updateShipmentStatus(id: string, nextStatus: Status) {
     const shipment = shipments.find((item) => item.id === id);
     if (!shipment || shipment.status === nextStatus) return;
-    if (userRole === "Station clerk" && shipment.station !== clerkStation) {
-      setToast(`Station clerks can only update parcels assigned to ${clerkStation}`);
+    if (userRole === "Station clerk" && shipment.station !== selectedStation) {
+      setToast(`Station clerks can only update parcels assigned to ${selectedStation}`);
       return;
     }
     const detail = nextStatus === "At pickup station"
@@ -476,20 +481,20 @@ export default function Home() {
     return (
       <>
         <div className="welcome-row">
-          <div><p className="eyebrow">{new Date().toLocaleDateString("en-KE", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p><h1>Good morning, {activeUser.name.split(" ")[0]} <span>✦</span></h1><p className="page-intro">{userRole === "Administrator" ? "Here’s what’s happening across your logistics network today." : `Here’s what needs your attention at ${clerkStation} today.`}</p></div>
+          <div><p className="eyebrow">{new Date().toLocaleDateString("en-KE", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p><h1>Good morning, {activeUser.name.split(" ")[0]} <span>✦</span></h1><p className="page-intro">{userRole === "Administrator" ? "Here’s what’s happening across your logistics network today." : `Here’s what needs your attention at ${selectedStation} today.`}</p></div>
           <div className="welcome-actions"><button className="button button-outline" onClick={exportAnalytics}><Download size={16} /> Export report</button><button className="button button-primary" onClick={() => setModal("shipment")}><Plus size={17} /> New shipment</button></div>
         </div>
-        {userRole === "Station clerk" && <div className="workspace-note"><Warehouse size={17} /><span>You are working in <strong>{clerkStation}</strong>. Shipment records, activities and reports are limited to this station.</span></div>}
+        {userRole === "Station clerk" && <div className="workspace-note"><Warehouse size={17} /><span>You are working in <strong>{selectedStation}</strong>. Shipment records, activities and reports are limited to this station.</span></div>}
         <section className="metrics-grid">
           <button className="metric-card metric-button" onClick={() => openReport("shipments")}><div className="metric-top"><IconBadge><Package size={18} /></IconBadge><span className="trend positive"><ArrowUpRight size={14} /> 12.8%</span></div><p className="metric-label">Total shipments</p><div className="metric-value">{userRole === "Administrator" ? (1248 + shipments.length - initialShipments.length).toLocaleString() : visibleShipments.length}<span className="metric-unit">this month</span></div><div className="metric-bottom"><span>Open shipment report</span><ArrowRight size={13} /></div></button>
           <button className="metric-card metric-button" onClick={() => navigate("Operations")}><div className="metric-top"><IconBadge tone="orange"><Truck size={18} /></IconBadge><span className="trend positive"><ArrowUpRight size={14} /> 8.2%</span></div><p className="metric-label">In transit</p><div className="metric-value">{visibleShipments.filter((item) => item.status === "In transit").length}<span className="metric-unit">packages</span></div><div className="metric-bottom"><span>View operations</span><span className="metric-pulse"><i /> Live</span></div></button>
           <button className="metric-card metric-button" onClick={() => openReport("revenue")}><div className="metric-top"><IconBadge tone="green"><CircleDollarSign size={18} /></IconBadge><span className="trend positive"><ArrowUpRight size={14} /> 4.6%</span></div><p className="metric-label">Service revenue</p><div className="metric-value">{formatCurrency(visibleRevenue)}<span className="metric-unit">listed records</span></div><div className="metric-bottom"><span>Open revenue report</span><span className="goal-track"><i /></span></div></button>
-          <button className="metric-card metric-button" onClick={() => navigate("Pickup stations")}><div className="metric-top"><IconBadge tone="purple"><Warehouse size={18} /></IconBadge><span className="trend neutral">{userRole === "Administrator" ? "Across network" : clerkStation}</span></div><p className="metric-label">At pickup stations</p><div className="metric-value">{pickupCount}<span className="metric-unit">awaiting collection</span></div><div className="metric-bottom"><span>Average hold: 1.4 days</span><span className="text-button">View station <ArrowRight size={13} /></span></div></button>
+          <button className="metric-card metric-button" onClick={() => navigate("Pickup stations")}><div className="metric-top"><IconBadge tone="purple"><Warehouse size={18} /></IconBadge><span className="trend neutral">{userRole === "Administrator" ? "Across network" : selectedStation}</span></div><p className="metric-label">At pickup stations</p><div className="metric-value">{pickupCount}<span className="metric-unit">awaiting collection</span></div><div className="metric-bottom"><span>Average hold: 1.4 days</span><span className="text-button">View station <ArrowRight size={13} /></span></div></button>
         </section>
 
         <section className="dashboard-grid">
           <article className="panel volume-panel">
-            <div className="panel-heading"><div><h2>Shipment volume</h2><p>{userRole === "Administrator" ? "Delivery performance across all stations" : `Delivery performance for ${clerkStation}`}</p></div><button className="select-button" onClick={() => setPeriod(period === "Last 7 days" ? "Last 30 days" : "Last 7 days")}><CalendarDays size={15} />{period}<ChevronDown size={14} /></button></div>
+            <div className="panel-heading"><div><h2>Shipment volume</h2><p>{userRole === "Administrator" ? "Delivery performance across all stations" : `Delivery performance for ${selectedStation}`}</p></div><button className="select-button" onClick={() => setPeriod(period === "Last 7 days" ? "Last 30 days" : "Last 7 days")}><CalendarDays size={15} />{period}<ChevronDown size={14} /></button></div>
             <div className="chart-summary"><div><span className="summary-label">Total shipments</span><strong>1,248</strong><span className="summary-change"><ArrowUpRight size={14} /> 12.8% <span>vs. previous period</span></span></div><div className="chart-legend"><span><i className="legend-blue" /> This period</span><span><i className="legend-light" /> Previous period</span></div></div>
             <div className="chart-area">
               <div className="chart-y-labels"><span>500</span><span>400</span><span>300</span><span>200</span><span>100</span><span>0</span></div>
@@ -548,7 +553,7 @@ export default function Home() {
   function renderStations() {
     return (
       <>
-        <div className="welcome-row page-title-row"><div><p className="eyebrow">Operations / Network</p><h1>{userRole === "Administrator" ? "Pickup stations" : `${clerkStation} station desk`}</h1><p className="page-intro">{userRole === "Administrator" ? "Manage parcel arrivals and collections across your Kenyan network." : "Receive parcels, record collections and monitor your station workload."}</p></div>{userRole === "Administrator" && <button className="button button-primary" onClick={() => setModal("station")}><Plus size={17} /> Add station</button>}</div>
+        <div className="welcome-row page-title-row"><div><p className="eyebrow">Operations / Network</p><h1>{userRole === "Administrator" ? "Pickup stations" : `${selectedStation} station desk`}</h1><p className="page-intro">{userRole === "Administrator" ? "Manage parcel arrivals and collections across your Kenyan network." : "Receive parcels, record collections and monitor your station workload."}</p></div>{userRole === "Administrator" && <button className="button button-primary" onClick={() => setModal("station")}><Plus size={17} /> Add station</button>}</div>
         <section className="metrics-grid compact-metrics"><article className="metric-card compact"><span className="metric-label">Active stations</span><strong>{visibleStations.length}</strong><span className="compact-caption">Across Kenya</span></article><article className="metric-card compact"><span className="metric-label">Awaiting collection</span><strong>{pickupCount}</strong><span className="compact-caption">{activeUser.station}</span></article><article className="metric-card compact"><span className="metric-label">Collected today</span><strong>{userRole === "Administrator" ? 64 : 24}</strong><span className="compact-caption">↑ 12% vs yesterday</span></article><article className="metric-card compact"><span className="metric-label">Capacity used</span><strong>{Math.round(visibleStations.reduce((sum, station) => sum + station.parcels, 0) / Math.max(1, visibleStations.reduce((sum, station) => sum + station.capacity, 0)) * 100)}%</strong><span className="compact-caption">Healthy utilization</span></article></section>
         <section className="station-cards">{visibleStations.map((station, index) => {
           const stationShipments = shipments.filter((shipment) => shipment.station === station.name);
@@ -604,7 +609,7 @@ export default function Home() {
     if (!selectedReport) {
       return (
         <>
-          <div className="welcome-row page-title-row"><div><p className="eyebrow">Insights / Reports</p><h1>Operational reports</h1><p className="page-intro">{userRole === "Administrator" ? "Open detailed reports for every station in the network." : `Reports are scoped to ${clerkStation}.`}</p></div><button className="button button-outline" onClick={exportAnalytics}><Download size={16} /> Export data</button></div>
+          <div className="welcome-row page-title-row"><div><p className="eyebrow">Insights / Reports</p><h1>Operational reports</h1><p className="page-intro">{userRole === "Administrator" ? "Open detailed reports for every station in the network." : `Reports are scoped to ${selectedStation}.`}</p></div><button className="button button-outline" onClick={exportAnalytics}><Download size={16} /> Export data</button></div>
           <section className="report-card-grid">
             {reports.map((report) => {
               const Icon = report.icon;
@@ -678,6 +683,9 @@ export default function Home() {
     return (
       <>
         <div className="welcome-row page-title-row"><div><p className="eyebrow">Finance & Accounting / {activePage}</p><h1>{financeTitle}</h1><p className="page-intro">{financeIntro}</p></div><button className="button button-primary" onClick={() => activePage === "Invoices" ? setToast("New invoice workflow opened") : openReport("revenue")}>{activePage === "Invoices" ? <Plus size={16} /> : <BarChart3 size={16} />}{activePage === "Invoices" ? "Create invoice" : "Financial report"}</button></div>
+        <nav className="finance-tabs" aria-label="Finance pages">
+          {["Finance & Accounting", "Invoices", "Payouts", "Reconciliation"].map((page) => <button key={page} className={activePage === page ? "active" : ""} onClick={() => navigate(page)}>{page === "Finance & Accounting" ? "Overview" : page}</button>)}
+        </nav>
         <section className="station-report-grid finance-kpis">
           <div className="station-report-item"><span>Total revenue (MTD)</span><strong>{formatCurrency(visibleRevenue)}</strong><small>↑ 12.8% vs last month</small></div>
           <div className="station-report-item"><span>Invoices issued</span><strong>{visibleShipments.length}</strong><small>↑ 9.4%</small></div>
@@ -686,11 +694,11 @@ export default function Home() {
           <div className="station-report-item"><span>Reconciliation</span><strong>98.6%</strong><small>Matched</small></div>
         </section>
         {activePage === "Payouts" ? (
-          <section className="panel full-table-panel"><div className="panel-heading finance-panel-heading"><div><h2>Courier payout tracking</h2><p>Trips, earnings and current payout status.</p></div></div><div className="table-scroll"><table className="shipment-table"><thead><tr><th>Courier</th><th>Trips</th><th>Earnings (KES)</th><th>Payout status</th></tr></thead><tbody>{courierPayouts.map((row) => <tr key={row[0]}><td className="strong-cell">{row[0]}</td><td>{row[1]}</td><td className="strong-cell">{row[2]}</td><td><StatusBadge status={row[3]} /></td></tr>)}</tbody></table></div></section>
+          <section className="panel full-table-panel"><div className="panel-heading finance-panel-heading"><div><h2>Courier payout tracking</h2><p>Trips, earnings and current payout status.</p></div><div className="panel-actions"><button className="button button-outline" onClick={() => setToast("Payout schedule exported")}><Download size={15} /> Export</button><button className="button button-primary" onClick={() => setToast("KES 5,421,200 payout batch submitted")}><CreditCard size={15} /> Process payouts</button></div></div><div className="table-scroll"><table className="shipment-table"><thead><tr><th>Courier</th><th>Trips</th><th>Earnings (KES)</th><th>Bank account</th><th>Payout status</th><th>Action</th></tr></thead><tbody>{courierPayouts.map((row, index) => <tr key={row[0]}><td className="strong-cell">{row[0]}</td><td>{row[1]}</td><td className="strong-cell">{(Number(row[2].replace(",", "")) * 10).toLocaleString()}</td><td>•••• {["4821", "7014", "2940", "6385"][index]}</td><td><StatusBadge status={row[3]} /></td><td><button className="table-action" onClick={() => setToast(`${row[0]} payout details opened`)}>Review</button></td></tr>)}</tbody></table></div></section>
         ) : activePage === "Reconciliation" ? (
-          <section className="reconciliation-grid"><article className="panel reconciliation-score"><Scale size={28} /><div><span className="mini-label">RECONCILIATION STATUS</span><strong>98.6% Matched</strong><p>12,846 matched transactions</p></div></article><article className="panel reconciliation-list"><div><span>Pending review</span><strong>182</strong></div><div><span>Discrepancies</span><strong>16</strong></div><div><span>Last reconciled</span><strong>Today, 10:42 AM</strong></div><button className="button button-primary" onClick={() => setToast("Reconciliation report generated")}><CheckCheck size={16} /> Reconcile payments</button></article></section>
+          <><section className="reconciliation-grid"><article className="panel reconciliation-score"><Scale size={28} /><div><span className="mini-label">RECONCILIATION STATUS</span><strong>98.6% Matched</strong><p>12,846 matched transactions · KES 24,310,000</p></div></article><article className="panel reconciliation-list"><div><span>Pending review</span><strong>182</strong></div><div><span>Discrepancies</span><strong>16</strong></div><div><span>Last reconciled</span><strong>Today, 10:42 AM</strong></div><button className="button button-primary" onClick={() => setToast("Reconciliation run completed successfully")}><CheckCheck size={16} /> Reconcile payments</button></article></section><section className="panel full-table-panel reconciliation-table"><div className="panel-heading finance-panel-heading"><div><h2>Items requiring review</h2><p>Unmatched collections and settlement differences.</p></div><button className="button button-outline" onClick={() => setToast("Reconciliation exceptions exported")}><Download size={15} /> Export exceptions</button></div><div className="table-scroll"><table className="shipment-table"><thead><tr><th>Reference</th><th>Source</th><th>Expected</th><th>Received</th><th>Difference</th><th>Action</th></tr></thead><tbody>{[["MPS-248210", "M-Pesa settlement", "2,840,000", "2,815,000", "25,000"], ["BNK-719032", "Bank transfer", "1,260,000", "1,250,000", "10,000"], ["INV-10454", "Customer invoice", "485,000", "480,000", "5,000"]].map((row) => <tr key={row[0]}><td className="waybill-link">{row[0]}</td><td>{row[1]}</td><td>{row[2]}</td><td>{row[3]}</td><td className="orange-number">{row[4]}</td><td><button className="table-action" onClick={() => setToast(`${row[0]} opened for review`)}>Resolve</button></td></tr>)}</tbody></table></div></section></>
         ) : activePage === "Invoices" ? (
-          <section className="panel full-table-panel"><div className="panel-heading finance-panel-heading"><div><h2>Recent invoices</h2><p>Customer billing and payment status.</p></div></div><div className="table-scroll"><table className="shipment-table"><thead><tr><th>Invoice no.</th><th>Customer</th><th>Service</th><th>Amount (KES)</th><th>Status</th></tr></thead><tbody>{invoices.map((shipment, index) => <tr key={shipment.id}><td className="waybill-link">INV-{10456 - index}</td><td className="strong-cell">{shipment.sender}</td><td>{shipment.service}</td><td className="strong-cell">{shipment.amount.toLocaleString()}</td><td><StatusBadge status={index === 2 ? "Processing" : shipment.status === "Delayed" ? "Delayed" : "Delivered"} /></td></tr>)}</tbody></table></div></section>
+          <section className="panel full-table-panel"><div className="table-toolbar"><div className="search-field"><Search size={16} /><input placeholder="Search invoice or customer..." value={search} onChange={(event) => setSearch(event.target.value)} /></div><div className="panel-actions"><button className="button button-outline" onClick={() => setToast("Invoice register exported")}><Download size={15} /> Export</button><button className="button button-primary" onClick={() => setToast("New invoice form opened")}><Plus size={15} /> New invoice</button></div></div><div className="table-scroll"><table className="shipment-table"><thead><tr><th>Invoice no.</th><th>Customer</th><th>Service</th><th>Amount (KES)</th><th>Due date</th><th>Status</th><th>Action</th></tr></thead><tbody>{invoices.filter((shipment) => `${shipment.sender} ${shipment.id}`.toLowerCase().includes(search.toLowerCase())).map((shipment, index) => <tr key={shipment.id}><td className="waybill-link">INV-{10456 - index}</td><td className="strong-cell">{shipment.sender}</td><td>{shipment.service}</td><td className="strong-cell">{shipment.amount.toLocaleString()}</td><td>Nov {27 + index}, 2026</td><td><StatusBadge status={index === 2 ? "Processing" : shipment.status === "Delayed" ? "Delayed" : "Delivered"} /></td><td><button className="table-action" onClick={() => setToast(`INV-${10456 - index} opened`)}>View</button></td></tr>)}</tbody></table></div></section>
         ) : (
           <section className="panel full-table-panel"><div className="panel-heading finance-panel-heading"><div><h2>Recent financial transactions</h2><p>Shipment service charges recorded in KES.</p></div></div>{renderShipmentTable(visibleShipments)}</section>
         )}
@@ -757,25 +765,28 @@ export default function Home() {
     }
   }
 
-  const navGroups = [
+  const navGroups = userRole === "Administrator" ? [
     { label: "WORKSPACE", items: [{ label: "Command Centre", icon: Activity }, { label: "Operations", icon: ClipboardList }] },
     { label: "OPERATIONS", items: [{ label: "Shipments", icon: Package, count: String(visibleShipments.length) }, { label: "Pickup stations", icon: Warehouse }, { label: "Track shipment", icon: MapPin }, { label: "Customers", icon: Contact }] },
     { label: "FINANCE", items: [{ label: "Finance & Accounting", icon: CircleDollarSign }, { label: "Invoices", icon: FileText }, { label: "Payouts", icon: CreditCard }, { label: "Reconciliation", icon: Scale }] },
     { label: "INSIGHTS", items: [{ label: "Reports", icon: BarChart3 }, { label: "Analytics", icon: FileText }, { label: "Notifications", icon: Bell, count: unreadCount ? String(unreadCount) : undefined }] },
-    { label: "ADMIN", items: [...(userRole === "Administrator" ? [{ label: "Team & roles", icon: UserCog }] : []), { label: "Settings", icon: Settings }] },
+    { label: "ADMIN", items: [{ label: "Team & roles", icon: UserCog }, { label: "Settings", icon: Settings }] },
+  ] : [
+    { label: selectedStation.toUpperCase(), items: [{ label: "Pickup stations", icon: Warehouse }, { label: "Shipments", icon: Package, count: String(visibleShipments.length) }, { label: "Track shipment", icon: MapPin }, { label: "Customers", icon: Contact }] },
+    { label: "STATION DESK", items: [{ label: "Notifications", icon: Bell, count: unreadCount ? String(unreadCount) : undefined }, { label: "Settings", icon: Settings }] },
   ];
 
   return (
     <div className={`app-shell ${mobileNavOpen ? "nav-open" : ""}`}>
       {mobileNavOpen && <button className="mobile-backdrop" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} />}
       <aside className="sidebar">
-        <div className="brand-lockup"><div className="brand-symbol"><span /><span /><span /><span /></div><div><strong>neno<span>.</span></strong><small>COURIER & LOGISTICS</small></div><button className="sidebar-collapse" aria-label="Collapse navigation"><Menu size={17} /></button></div>
-        <button className="workspace-switch"><span className="workspace-icon">N</span><span><strong>Neno Operations</strong><small>Kenya courier network</small></span><ChevronDown size={15} /></button>
+        <div className="brand-lockup"><div className="brand-symbol"><span /><span /><span /></div><div className="brand-copy"><strong>Neno</strong><strong>Courier</strong></div><button className="sidebar-collapse" aria-label="Collapse navigation"><Menu size={17} /></button></div>
+        <div className="workspace-picker"><button className="workspace-switch" aria-expanded={workspaceOpen} onClick={() => setWorkspaceOpen(!workspaceOpen)}><span className="workspace-icon">{userRole === "Administrator" ? "HQ" : initialFor(selectedStation)}</span><span><strong>{userRole === "Administrator" ? "Operations HQ" : selectedStation}</strong><small>{userRole === "Administrator" ? "Kenya courier network" : "Pickup station workspace"}</small></span><ChevronDown size={15} /></button>{workspaceOpen && <div className="workspace-menu"><button className={userRole === "Administrator" ? "selected" : ""} onClick={() => { setUserRole("Administrator"); setActivePage("Command Centre"); setWorkspaceOpen(false); }}><span className="workspace-icon">HQ</span><span><strong>Operations HQ</strong><small>Administrator workspace</small></span>{userRole === "Administrator" && <Check size={14} />}</button>{stations.map((station) => <button key={station.name} className={userRole === "Station clerk" && selectedStation === station.name ? "selected" : ""} onClick={() => { setSelectedStation(station.name); setUserRole("Station clerk"); setActivePage("Pickup stations"); setWorkspaceOpen(false); setSelectedShipment(null); }}><span className="workspace-icon">{initialFor(station.name)}</span><span><strong>{station.name}</strong><small>{station.location}</small></span>{userRole === "Station clerk" && selectedStation === station.name && <Check size={14} />}</button>)}</div>}</div>
         <nav className="primary-nav">{navGroups.map((group) => <div className="nav-group" key={group.label}><span className="nav-label">{group.label}</span>{group.items.map((item) => { const Icon = item.icon; return <button key={item.label} className={`nav-item ${activePage === item.label && !selectedShipment ? "active" : ""}`} onClick={() => navigate(item.label)}><Icon size={17} strokeWidth={1.8} /><span>{item.label}</span>{item.count && <i className={item.label === "Notifications" ? "nav-count notification-count" : "nav-count"}>{item.count}</i>}</button>; })}</div>)}</nav>
-        <div className="sidebar-bottom"><div className="sidebar-help"><span className="help-spark"><Zap size={15} fill="currentColor" /></span><strong>Need a hand?</strong><p>Our team is here to help you keep things moving.</p><button onClick={() => setToast("Reach our team at support@neno.co.ke")}>Visit help center <ArrowRight size={13} /></button></div><button className="user-profile">{userRole === "Administrator" ? <Image className="avatar user-avatar" src={profileImageUrl} width={34} height={34} alt="Brian Mwangi" /> : <span className="avatar user-avatar">{initialFor(activeUser.name)}</span>}<span><strong>{activeUser.name}</strong><small>{activeUser.role}{userRole === "Station clerk" ? ` · ${clerkStation}` : ""}</small></span><MoreHorizontal size={19} /></button></div>
+        <div className="sidebar-bottom"><div className="sidebar-help"><span className="help-spark"><Zap size={15} fill="currentColor" /></span><strong>Need a hand?</strong><p>Our team is here to help you keep things moving.</p><button onClick={() => setToast("Reach our team at support@neno.co.ke")}>Visit help center <ArrowRight size={13} /></button></div><button className="user-profile" onClick={() => navigate("Settings")}>{userRole === "Administrator" ? <Image className="avatar user-avatar" src={profileImageUrl} width={34} height={34} alt="Brian Mwangi" /> : <span className="avatar user-avatar">{initialFor(activeUser.name)}</span>}<span><strong>{activeUser.name}</strong><small>{activeUser.role}{userRole === "Station clerk" ? ` · ${selectedStation}` : ""}</small></span><MoreHorizontal size={19} /></button></div>
       </aside>
       <main className="main-column">
-        <header className="topbar"><div className="topbar-left"><button className="mobile-menu icon-button" aria-label="Open navigation" onClick={() => setMobileNavOpen(true)}><Menu size={20} /></button><div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{selectedShipment ? "Shipment details" : activePage}</strong></div></div><div className="topbar-actions"><div className="global-search"><Search size={16} /><input placeholder="Search shipments, customers and stations..." value={search} onChange={(event) => { setSearch(event.target.value); if (event.target.value) setActivePage("Shipments"); }} /><kbd>⌘ K</kbd></div>{userRole === "Station clerk" && <span className="station-context"><Warehouse size={15} /><span>{clerkStation}</span></span>}<select className="role-select" aria-label="Preview workspace role" value={userRole} onChange={(event) => { const role = event.target.value as UserRole; setUserRole(role); setSearch(""); setStatusFilter("All status"); setActivePage(role === "Administrator" ? "Command Centre" : "Pickup stations"); setSelectedReport(null); setSelectedShipment(null); }}><option>Administrator</option><option>Station clerk</option></select><span className="topbar-divider" /><button className="icon-button topbar-help" aria-label="Help" onClick={() => setToast("Our support team is ready at support@neno.co.ke")}><CircleHelp size={18} /></button><div className="notice-wrapper"><button className="icon-button notification-button" aria-label="Notifications" onClick={() => setNoticeOpen(!noticeOpen)}><Bell size={18} />{unreadCount > 0 && <i />}</button>{noticeOpen && <div className="notice-popover"><div className="notice-popover-head"><strong>Notifications</strong><button onClick={markAllRead}>Mark all read</button></div>{notices.slice(0, 3).map((notice) => <button className="notice-popover-row" key={notice.id} onClick={() => { navigate("Notifications"); setNoticeOpen(false); }}><span className={`notice-mini-icon ${notice.kind}`}><Bell size={14} /></span><span><strong>{notice.title}</strong><small>{notice.time}</small></span>{notice.unread && <i />}</button>)}<button className="notice-view-all" onClick={() => { navigate("Notifications"); setNoticeOpen(false); }}>View all notifications <ArrowRight size={13} /></button></div>}</div><span className="topbar-divider" /><button className="topbar-user" onClick={() => navigate("Settings")}>{userRole === "Administrator" ? <Image className="avatar topbar-avatar" src={profileImageUrl} width={29} height={29} alt="Brian Mwangi" /> : <span className="avatar topbar-avatar">{initialFor(activeUser.name)}</span>}<span className="topbar-user-copy"><strong>{activeUser.name}</strong><small>{activeUser.role}</small></span><ChevronDown size={14} /></button></div></header>
+        <header className="topbar"><div className="topbar-left"><button className="mobile-menu icon-button" aria-label="Open navigation" onClick={() => setMobileNavOpen(true)}><Menu size={20} /></button><div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{selectedShipment ? "Shipment details" : activePage}</strong></div></div><div className="topbar-actions"><div className="global-search"><Search size={16} /><input placeholder="Search shipments, customers and stations..." value={search} onChange={(event) => { setSearch(event.target.value); if (event.target.value) setActivePage("Shipments"); }} /><kbd>⌘ K</kbd></div>{userRole === "Station clerk" && <span className="station-context"><Warehouse size={15} /><span>{selectedStation}</span></span>}<select className="role-select" aria-label="Preview workspace role" value={userRole} onChange={(event) => { const role = event.target.value as UserRole; setUserRole(role); setSearch(""); setStatusFilter("All status"); setActivePage(role === "Administrator" ? "Command Centre" : "Pickup stations"); setSelectedReport(null); setSelectedShipment(null); }}><option>Administrator</option><option>Station clerk</option></select><span className="topbar-divider" /><button className="icon-button topbar-help" aria-label="Help" onClick={() => setToast("Our support team is ready at support@neno.co.ke")}><CircleHelp size={18} /></button><div className="notice-wrapper"><button className="icon-button notification-button" aria-label="Notifications" onClick={() => setNoticeOpen(!noticeOpen)}><Bell size={18} />{unreadCount > 0 && <i />}</button>{noticeOpen && <div className="notice-popover"><div className="notice-popover-head"><strong>Notifications</strong><button onClick={markAllRead}>Mark all read</button></div>{notices.slice(0, 3).map((notice) => <button className="notice-popover-row" key={notice.id} onClick={() => { navigate("Notifications"); setNoticeOpen(false); }}><span className={`notice-mini-icon ${notice.kind}`}><Bell size={14} /></span><span><strong>{notice.title}</strong><small>{notice.time}</small></span>{notice.unread && <i />}</button>)}<button className="notice-view-all" onClick={() => { navigate("Notifications"); setNoticeOpen(false); }}>View all notifications <ArrowRight size={13} /></button></div>}</div><span className="topbar-divider" /><button className="topbar-user" onClick={() => navigate("Settings")}>{userRole === "Administrator" ? <Image className="avatar topbar-avatar" src={profileImageUrl} width={29} height={29} alt="Brian Mwangi" /> : <span className="avatar topbar-avatar">{initialFor(activeUser.name)}</span>}<span className="topbar-user-copy"><strong>{userRole === "Administrator" ? "Operations HQ" : selectedStation}</strong><small>{activeUser.role}</small></span><ChevronDown size={14} /></button></div></header>
         <div className={`page-content ${activePage === "Track shipment" ? "tracking-page-content" : ""}`}>{renderPage()}<footer className="app-footer"><span>© {new Date().getFullYear()} Neno Courier & Logistics</span><span><i /> All systems operational</span><button onClick={() => setToast("Neno Courier Operations · Version 1.1.0")}>v1.1.0</button></footer></div>
       </main>
       {modal === "shipment" && (
@@ -791,7 +802,7 @@ export default function Home() {
                 <label>Recipient name<input name="recipient" required placeholder="e.g. Peter Kamau" /></label>
                 <label>Origin city<input name="from" required placeholder="e.g. Nairobi" /></label>
                 <label>Destination city<input name="to" required placeholder="e.g. Mombasa" /></label>
-                <label>Pickup station<select name="station" required defaultValue={userRole === "Station clerk" ? clerkStation : ""}><option value="" disabled>Select station</option>{visibleStations.map((station) => <option key={station.name} disabled={station.status === "Closed"} value={station.name}>{station.name}{station.status === "Closed" ? " · Closed" : ""}</option>)}</select></label>
+                <label>Pickup station<select name="station" required defaultValue={userRole === "Station clerk" ? selectedStation : ""}><option value="" disabled>Select station</option>{visibleStations.map((station) => <option key={station.name} disabled={station.status === "Closed"} value={station.name}>{station.name}{station.status === "Closed" ? " · Closed" : ""}</option>)}</select></label>
                 <label>Service type<select name="service" defaultValue="Standard"><option>Standard</option><option>Express</option><option>Same day</option></select></label>
                 <label className="full-field">Shipping amount (KES)<input name="amount" type="number" min="100" step="50" required placeholder="e.g. 3,500" /></label>
               </div>

@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Brian Mwangi | Courier Operations",
-  description: "Brian Mwangi logistics and delivery operations platform.",
+  title: "Neno | Courier Operations",
+  description: "Neno courier and logistics operations platform for Kenya.",
 };
 
 export default function RootLayout({

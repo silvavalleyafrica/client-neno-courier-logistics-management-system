@@ -609,6 +609,8 @@ export default function NenoApp({
   const canWriteOperations = (roleWritePermissions[activeRole] ?? []).includes("courier-operations");
   const canWriteStations = (roleWritePermissions[activeRole] ?? []).includes("station-management");
 
+  const currentModule = activeModuleKey ? moduleByKey.get(activeModuleKey) : moduleByTitle.get(activePage);
+
   function navigate(page: string, groupKey?: string) {
     const entry = modules.find((module) => module.title === page && (!groupKey || module.groupKey === groupKey));
     router.push(entry ? `/${entry.key}` : routeForPage(page));
@@ -1168,7 +1170,7 @@ export default function NenoApp({
 
   function renderOverview() {
     const statusDistribution = [
-      { label: "Delivered", count: shipmentMetrics.delivered, color: "#3158d7" },
+      { label: "Delivered", count: shipmentMetrics.delivered, color: "var(--brand-green)" },
       { label: "In transit", count: shipmentMetrics.inTransit, color: "#efa85f" },
       { label: "Awaiting collection", count: shipmentMetrics.awaitingCollection, color: "#9b8bd3" },
       { label: "Other statuses", count: shipmentMetrics.other, color: "#d9deea" },
@@ -1538,6 +1540,27 @@ export default function NenoApp({
     administration: ShieldCheck,
   };
   const visibleNavGroups = moduleGroups.filter((group) => !group.standalone && (rolePermissions[activeRole] ?? []).includes(group.key));
+  const workspaceCrumb = { label: "Home", onClick: () => navigate("Command Centre", "workspace") };
+  const currentPageCrumb = {
+    label: navigationItemLabels[activePage] ?? activePage,
+    onClick: selectedShipment ? () => navigate(activePage, currentModule?.groupKey) : undefined,
+  };
+  const breadcrumbItems: { label: string; onClick?: () => void }[] = selectedShipment
+    ? [
+        workspaceCrumb,
+        { label: currentModule ? navigationGroupLabels[currentModule.groupKey] ?? currentModule.groupTitle : "Courier Ops" },
+        currentPageCrumb,
+        { label: "Shipment details" },
+      ]
+    : currentModule
+      ? [
+          workspaceCrumb,
+          ...(currentModule.groupKey === "workspace"
+            ? []
+            : [{ label: navigationGroupLabels[currentModule.groupKey] ?? currentModule.groupTitle }]),
+          { label: navigationItemLabels[currentModule.title] ?? currentModule.title },
+        ]
+      : [workspaceCrumb, { label: activePage }];
   const shellStyle = { "--sidebar-width": `${sidebarCollapsed ? 76 : sidebarWidth}px` } as CSSProperties;
 
   if (moduleByKey.get(initialModuleKey ?? "")?.standalone) {
@@ -1619,7 +1642,16 @@ export default function NenoApp({
                 <p className="dropdown-footnote">Only one workspace is configured in this local demo.</p>
               </div>}
             </div>
-            <div className="breadcrumbs"><ChevronRight size={14} /><strong>{selectedShipment ? "Shipment details" : activePage}</strong></div>
+            <nav className="breadcrumbs" aria-label="Breadcrumb">
+              {breadcrumbItems.map((item, index) => (
+                <span className="breadcrumb-segment" key={`${item.label}-${index}`}>
+                  {index > 0 && <ChevronRight size={14} aria-hidden="true" />}
+                  {item.onClick
+                    ? <button className="breadcrumb-link" onClick={item.onClick}>{item.label}</button>
+                    : <span className="breadcrumb-current" aria-current={index === breadcrumbItems.length - 1 ? "page" : undefined}>{item.label}</span>}
+                </span>
+              ))}
+            </nav>
           </div>
           <div className="topbar-actions">
             <div className="global-search-wrap" ref={globalSearchRef}>

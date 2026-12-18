@@ -10,6 +10,10 @@
   --blue-dark: #2448bf;
   --blue-wash: #eef3ff;
   --green: #238a62;
+  --brand-green: #69c300;
+  --brand-green-hover: #56a700;
+  --brand-green-ink: #3f8000;
+  --brand-green-soft: #eff8e4;
   --orange: #c97726;
   --sidebar: #fff;
 }
@@ -668,6 +672,77 @@ body { background: var(--canvas); color: var(--ink); font-size: 15px; }
 .global-search-empty > span { display: grid; gap: 4px; }
 .global-search-empty strong { color: #454641; font-size: 12px; }
 .global-search-empty small { font-size: 10px; line-height: 1.4; }
+
+.sidebar { background: #171b24; border-right-color: #292f3a; color: #edf0f5; }
+.sidebar .brand-lockup strong { color: #f4f6fb; }
+.sidebar .brand-lockup strong span { color: #9db1ff; }
+.sidebar .brand-lockup small { color: #8d98aa; }
+.sidebar .brand-symbol span { background: #9db1ff; }
+.sidebar .sidebar-collapse { color: #a7b0bf; }
+.sidebar .sidebar-collapse:hover { background: #29303c; color: #fff; }
+.sidebar .nav-label, .sidebar .nav-group-toggle { color: #929daf; }
+.sidebar .nav-group-toggle > svg { color: #929daf; }
+.sidebar .nav-group-toggle:hover, .sidebar .nav-group-toggle.expanded { background: #222935; color: #e8ecf3; }
+.sidebar .nav-item { color: #c1c8d4; }
+.sidebar .nav-item svg { color: #929daf; }
+.sidebar .nav-item:hover { background: #222935; color: #fff; }
+.sidebar .nav-item.active { color: #fff; background: #2b3a5d; box-shadow: inset 2px 0 0 #9db1ff; }
+.sidebar .nav-item.active svg { color: #b7c6ff; }
+.sidebar .nav-count { color: #cbd2de; background: #2c3441; }
+.sidebar .nav-count.notification-count { color: #fff; background: #4a68c9; }
+.sidebar .utility-nav { border-top-color: #2b323e; }
+.sidebar .user-profile { border-top-color: #2b323e; color: #edf0f5; }
+.sidebar .user-profile small { color: #929daf; }
+.sidebar .sidebar-help { border-color: #303847; background: #202632; }
+.sidebar .sidebar-help > strong { color: #f0f2f7; }
+.sidebar .sidebar-help p { color: #a6afbd; }
+.sidebar .sidebar-help button { color: #b7c6ff; }
+.sidebar .primary-nav { scrollbar-color: #394352 transparent; scrollbar-width: thin; }
+.sidebar .primary-nav::-webkit-scrollbar-thumb { border-radius: 6px; background: #394352; }
+.sidebar .sidebar-resize-handle:hover::after, .sidebar .sidebar-resize-handle:focus-visible::after { background: #66748b; }
+.sidebar-collapsed .nav-group-items { border-color: #303847; background: #1d232e; }
+.sidebar-collapsed .nav-group-items .nav-item { color: #c1c8d4; }
+.sidebar-collapsed .nav-group-items .nav-item:hover { background: #29303c; color: #fff; }
+.sidebar-collapsed .nav-group-items .nav-item.active { background: #2b3a5d; color: #fff; }
+
+.breadcrumbs { min-width: 0; gap: 0; overflow: hidden; }
+.breadcrumb-segment { min-width: 0; display: flex; align-items: center; gap: 8px; }
+.breadcrumb-segment + .breadcrumb-segment { margin-left: 9px; }
+.breadcrumb-segment > svg { flex: 0 0 auto; color: #a6aaa2; }
+.breadcrumb-link, .breadcrumb-current { font: inherit; white-space: nowrap; }
+.breadcrumb-link { padding: 3px 0; border: 0; background: transparent; color: #858680; }
+.breadcrumb-link:hover { color: #292a27; }
+.breadcrumb-current { max-width: 230px; overflow: hidden; color: #343531; font-weight: 700; text-overflow: ellipsis; }
+@media (max-width: 760px) {
+  .breadcrumb-segment { gap: 5px; }
+  .breadcrumb-segment + .breadcrumb-segment { margin-left: 5px; }
+  .breadcrumb-current { max-width: 125px; }
+}
+
+.button-primary { border-color: #20211f; background: #20211f; color: #fff; box-shadow: none; }
+.button-primary:hover { border-color: #373834; background: #373834; }
+.rider-task-actions .button-primary { border-color: #20211f; background: #20211f; color: #fff; }
+.rider-task-actions .button-primary:hover { border-color: #373834; background: #373834; }
+.sidebar .nav-item.active { background: #263228; box-shadow: inset 2px 0 0 var(--brand-green); }
+.sidebar .nav-item.active svg { color: #b7e887; }
+.sidebar-collapsed .nav-group-items .nav-item.active { background: #263228; }
+.icon-badge.green { color: var(--brand-green-ink); background: var(--brand-green-soft); }
+.trend.positive, .summary-change, .metric-pulse { color: var(--brand-green-ink); }
+.metric-pulse i, .small-green-dot { background: var(--brand-green); }
+.goal-track i, .route-bar-primary, .analytics-routes .load-track i { background: var(--brand-green); }
+.text-button, .inline-link, .waybill-link { color: var(--brand-green-ink); }
+.text-button:hover, .inline-link:hover, .waybill-link:hover { color: #2f6500; }
+.activity-icon.green { color: var(--brand-green-ink); background: var(--brand-green-soft); }
+.status-badge.delivered, .status-badge.open { color: var(--brand-green-ink); background: var(--brand-green-soft); }
+.delivered .status-dot, .open .status-dot { background: var(--brand-green); }
+.progress-stages > span.completed { color: var(--brand-green-ink); }
+.progress-stages > span.completed > i, .progress-line > i { background: var(--brand-green); }
+.table-scroll, .settings-menu { scrollbar-color: rgba(32, 33, 31, .3) transparent; scrollbar-width: thin; }
+.table-scroll::-webkit-scrollbar, .settings-menu::-webkit-scrollbar { height: 8px; }
+.table-scroll::-webkit-scrollbar-track, .settings-menu::-webkit-scrollbar-track { border-radius: 8px; background: transparent; }
+.table-scroll::-webkit-scrollbar-thumb, .settings-menu::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 8px; background: rgba(32, 33, 31, .3); background-clip: padding-box; transition: background-color .16s ease; }
+.table-scroll:hover, .settings-menu:hover { scrollbar-color: rgba(32, 33, 31, .65) transparent; }
+.table-scroll:hover::-webkit-scrollbar-thumb, .settings-menu:hover::-webkit-scrollbar-thumb { background-color: rgba(32, 33, 31, .65); }
 .global-search-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 8px 3px; margin-top: 4px; border-top: 1px solid #ededea; color: #898a84; font-size: 9px; }
 .global-search-footer button { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; padding: 0; border: 0; background: transparent; color: #343531; font-size: 10px; font-weight: 700; }
 .global-search-footer button:hover { color: #111210; }

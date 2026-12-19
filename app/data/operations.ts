@@ -79,6 +79,7 @@ export type DispatchManifest = {
   shipmentIds: string[];
   vehicle: string;
   driver: string;
+  driverPhone?: string;
   route: string;
   departureAt: string;
   expectedArrival: string;
@@ -94,6 +95,7 @@ export type DeliveryAssignment = {
   id: string;
   waybill: string;
   rider: string;
+  riderPhone?: string;
   route: string;
   instructions: string;
   scheduledAt: string;

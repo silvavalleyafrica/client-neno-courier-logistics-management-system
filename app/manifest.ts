@@ -2,10 +2,10 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Neno Courier Operations",
-    short_name: "Neno Courier",
-    description: "Manage shipments, pickup stations, dispatch and courier operations.",
-    start_url: "/command-centre",
+    name: "Logistic360 by Silva Valley Technologies",
+    short_name: "Logistic360",
+    description: "Multi-organization courier operations and logistics management.",
+    start_url: "/",
     scope: "/",
     display: "standalone",
     orientation: "any",
@@ -13,6 +13,12 @@ export default function manifest(): MetadataRoute.Manifest {
     theme_color: "#20211f",
     categories: ["business", "productivity"],
     icons: [
+      {
+        src: "/logistic360-icon.svg",
+        sizes: "512x512",
+        type: "image/svg+xml",
+        purpose: "any",
+      },
       {
         src: "/neno-app-icon-192.png",
         sizes: "192x192",

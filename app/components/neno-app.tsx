@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import {
   Activity,
   ArrowRight,
@@ -19,6 +20,7 @@ import {
   Eye,
   FileText,
   Filter,
+  LogOut,
   MapPin,
   Menu,
   MoreHorizontal,
@@ -33,12 +35,13 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { ChangeEvent, CSSProperties, FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, CSSProperties, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { logoutAction } from "../actions/auth";
+import type { AuthenticatedUser } from "../lib/auth";
 import ModuleWorkspace, { DemoBanner } from "./module-workspace";
 import OperationalWorkspace from "./operational-workspace";
 import {
-  availableRoles,
   defaultRolePermissions,
   defaultRoleWritePermissions,
   moduleByKey,
@@ -47,7 +50,7 @@ import {
   modules,
   slugForModule,
 } from "../data/module-catalog";
-import { createDemoRecords, ModuleRecord } from "../data/module-records";
+import { ModuleRecord } from "../data/module-records";
 import { parseCsv } from "../data/csv";
 import ShipmentCreateModal from "./shipment-create-modal";
 import StatCard from "./stat-card";
@@ -56,19 +59,14 @@ import {
   currencyCode,
   expenseCategories,
   formatKenyanDate,
-  formatKenyanDateTime,
   formatKenyanCurrency,
-  formatKenyanTime,
   incomeCategories,
-  initialCashflowEntries,
-  initialStations,
   KenyaStation,
 } from "../data/kenya";
 import {
   DeliveryAssignment,
   DispatchManifest,
   Shipment,
-  ShipmentEvent,
   ShipmentStatus,
   shipmentStatuses,
 } from "../data/operations";
@@ -76,12 +74,12 @@ import {
 type Station = KenyaStation;
 
 type Notice = {
-  id: number;
+  id: string;
   title: string;
   detail: string;
   time: string;
   unread: boolean;
-  kind: "arrival" | "delay" | "delivery";
+  kind: "arrival" | "delay" | "delivery" | "general";
 };
 
 type SidebarPreferenceCache = {
@@ -91,125 +89,6 @@ type SidebarPreferenceCache = {
 
 let sidebarPreferenceCache: SidebarPreferenceCache | null = null;
 const sidebarCollapseThreshold = 180;
-
-const initialShipments: Shipment[] = [
-  {
-    id: "NNC-2026-08421",
-    sender: "Amina Wanjiku",
-    recipient: "Brian Kamau",
-    from: "Nairobi",
-    to: "Embu",
-    service: "Express",
-    status: "In transit",
-    date: "Today, 10:42 AM",
-    amount: 850,
-    station: "Embu Main",
-    events: [
-      { status: "In transit", detail: "Departed Nairobi station", location: "Nairobi, Kenya", time: "Today, 10:42 AM" },
-      { status: "Processed", detail: "Shipment scanned and sorted", location: "Nairobi, Kenya", time: "Today, 8:16 AM" },
-      { status: "Shipment created", detail: "Package accepted at origin", location: "Nairobi, Kenya", time: "Yesterday, 4:32 PM" },
-    ],
-  },
-  {
-    id: "NNC-2026-08420",
-    sender: "Kevin Mutua",
-    recipient: "Grace Muthoni",
-    from: "Thika",
-    to: "Mombasa",
-    service: "Standard",
-    status: "At pickup station",
-    date: "Today, 9:18 AM",
-    amount: 1250,
-    station: "Mombasa",
-    events: [
-      { status: "At pickup station", detail: "Ready for collection — recipient notification queued", location: "Mombasa, Kenya", time: "Today, 9:18 AM" },
-      { status: "In transit", detail: "Arrived at Mombasa station", location: "Mombasa, Kenya", time: "Yesterday, 6:20 PM" },
-      { status: "Shipment created", detail: "Package accepted at origin", location: "Thika, Kenya", time: "Yesterday, 8:10 AM" },
-    ],
-  },
-  {
-    id: "NNC-2026-08419",
-    sender: "Faith Njeri",
-    recipient: "Peter Mwangi",
-    from: "Mwea 1",
-    to: "Nairobi",
-    service: "Same day",
-    status: "Delivered",
-    date: "Today, 8:54 AM",
-    amount: 500,
-    station: "Nairobi",
-    events: [
-      { status: "Delivered", detail: "Handed to recipient — delivery recorded in the demo", location: "Nairobi, Kenya", time: "Today, 8:54 AM" },
-      { status: "In transit", detail: "Out for delivery", location: "Nairobi, Kenya", time: "Today, 7:12 AM" },
-      { status: "Shipment created", detail: "Package accepted at origin", location: "Mwea 1, Kenya", time: "Yesterday, 5:32 PM" },
-    ],
-  },
-  {
-    id: "NNC-2026-08418",
-    sender: "David Ochieng",
-    recipient: "Mercy Atieno",
-    from: "Mombasa",
-    to: "Kitui",
-    service: "Standard",
-    status: "Processing",
-    date: "Today, 8:30 AM",
-    amount: 980,
-    station: "Kitui",
-    events: [
-      { status: "Processing", detail: "Shipment sorted at origin facility", location: "Mombasa, Kenya", time: "Today, 8:30 AM" },
-      { status: "Shipment created", detail: "Package accepted at origin", location: "Mombasa, Kenya", time: "Yesterday, 2:14 PM" },
-    ],
-  },
-  {
-    id: "NNC-2026-08417",
-    sender: "Mary Wairimu",
-    recipient: "James Kilonzo",
-    from: "Embu Main",
-    to: "Mombasa",
-    service: "Express",
-    status: "Delayed",
-    date: "Yesterday, 6:45 PM",
-    amount: 1500,
-    station: "Mombasa",
-    events: [
-      { status: "Delayed", detail: "Road delay reported — revised arrival time pending", location: "Voi, Kenya", time: "Today, 7:05 AM" },
-      { status: "In transit", detail: "Departed Embu station", location: "Embu Main, Kenya", time: "Yesterday, 6:45 PM" },
-      { status: "Shipment created", detail: "Package accepted at origin", location: "Embu Main, Kenya", time: "Yesterday, 11:20 AM" },
-    ],
-  },
-  {
-    id: "NNC-2026-08416",
-    sender: "Joseph Maina",
-    recipient: "Esther Wambui",
-    from: "Chuka",
-    to: "Nairobi",
-    service: "Standard",
-    status: "At pickup station",
-    date: "Yesterday, 4:12 PM",
-    amount: 650,
-    station: "Nairobi",
-    events: [
-      { status: "At pickup station", detail: "Ready for collection — recipient notification queued", location: "Nairobi, Kenya", time: "Yesterday, 4:12 PM" },
-      { status: "In transit", detail: "Arrived at Nairobi station", location: "Nairobi, Kenya", time: "Yesterday, 1:15 PM" },
-      { status: "Shipment created", detail: "Package accepted at origin", location: "Chuka, Kenya", time: "Yesterday, 9:02 AM" },
-    ],
-  },
-];
-
-const initialNotices: Notice[] = [
-  { id: 1, title: "Parcels arrived at Embu Main", detail: "Station team has been notified to receive incoming items.", time: "8 min ago", unread: true, kind: "arrival" },
-  { id: 2, title: "Delivery exception reported", detail: "NNC-2026-08417 · Road delay on the Voi route.", time: "24 min ago", unread: true, kind: "delay" },
-  { id: 3, title: "Shipment successfully delivered", detail: "NNC-2026-08419 · Delivery status recorded in the demo.", time: "1 hour ago", unread: false, kind: "delivery" },
-];
-
-const legacyShipmentIds = [
-  "NNC-2025-08421",
-  "NNC-2025-08420",
-  "NNC-2025-08419",
-  "NNC-2025-08418",
-  "NNC-2025-08417",
-  "NNC-2025-08416",
-];
 
 const statusOptions: ShipmentStatus[] = [...shipmentStatuses];
 
@@ -281,15 +160,6 @@ function routeForPage(page: string) {
   return `/${moduleEntry?.key ?? legacyRouteKeys[page] ?? slugForModule(page)}`;
 }
 
-function pageForRoute(route: string | null) {
-  if (!route) return "Overview";
-  if (route === slugForModule("Procurement Reports")) return "Procurement Reports";
-  if (route === slugForModule("Customer Statements")) return "Customer Statements";
-  return moduleByKey.get(route)?.title
-    ?? Object.entries(legacyRouteKeys).find(([, key]) => key === route)?.[0]
-    ?? "Overview";
-}
-
 function formatCurrency(value: number) {
   return formatKenyanCurrency(value);
 }
@@ -304,6 +174,35 @@ function downloadJson(filename: string, value: unknown) {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+type WorkspaceData = {
+  shipments: Shipment[];
+  stations: Station[];
+  notices: Notice[];
+  moduleRecords: ModuleRecord[];
+  cashflowEntries: CashflowEntry[];
+  manifests: DispatchManifest[];
+  deliveries: DeliveryAssignment[];
+};
+
+async function tenantApi<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, {
+    ...init,
+    cache: "no-store",
+    headers: {
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...init?.headers,
+    },
+  });
+  const payload = await response.json() as T | { error?: string };
+  if (!response.ok) {
+    const message = payload && typeof payload === "object" && "error" in payload
+      ? payload.error
+      : "The request could not be completed.";
+    throw new Error(typeof message === "string" ? message : "The request could not be completed.");
+  }
+  return payload as T;
 }
 
 function IconBadge({ children, tone = "blue" }: { children: React.ReactNode; tone?: "blue" | "green" | "orange" | "red" | "purple" }) {
@@ -323,11 +222,31 @@ function isAwaitingCollection(status: ShipmentStatus) {
   return status === "At pickup station" || status === "Awaiting collection";
 }
 
+function OrganizationWorkspaceLogo({
+  tenantName,
+  tenantSlug,
+}: {
+  tenantName: string;
+  tenantSlug: string;
+}) {
+  const logoSrc = tenantSlug === "neno-courier" ? "/neno-app-icon.svg" : null;
+
+  return (
+    <span className="workspace-icon" aria-hidden="true">
+      {logoSrc
+        ? <Image src={logoSrc} alt="" width={36} height={36} />
+        : tenantName.charAt(0).toUpperCase()}
+    </span>
+  );
+}
+
 export default function NenoApp({
+  user,
   initialPage = "Command Centre",
   initialModuleKey,
   initialGroupKey,
 }: {
+  user: AuthenticatedUser;
   initialPage?: string;
   initialModuleKey?: string;
   initialGroupKey?: string;
@@ -335,14 +254,26 @@ export default function NenoApp({
   const router = useRouter();
   const [activePage, setActivePage] = useState(initialPage);
   const [activeModuleKey, setActiveModuleKey] = useState(initialModuleKey ?? moduleByTitle.get(initialPage)?.key ?? "");
-  const [shipments, setShipments] = useState(initialShipments);
-  const [stations, setStations] = useState(initialStations);
-  const [notices, setNotices] = useState(initialNotices);
-  const [moduleRecords, setModuleRecords] = useState<ModuleRecord[]>(createDemoRecords);
-  const [cashflowEntries, setCashflowEntries] = useState(initialCashflowEntries);
+  const [shipments, setShipments] = useState<Shipment[]>([]);
+  const [stations, setStations] = useState<Station[]>([]);
+  const [notices, setNotices] = useState<Notice[]>([]);
+  const [moduleRecords, setModuleRecords] = useState<ModuleRecord[]>([]);
+  const [cashflowEntries, setCashflowEntries] = useState<CashflowEntry[]>([]);
   const [manifests, setManifests] = useState<DispatchManifest[]>([]);
   const [deliveries, setDeliveries] = useState<DeliveryAssignment[]>([]);
-  const [activeRole, setActiveRole] = useState("Super Administrator");
+  const activeRole = user.systemRole === "super_admin"
+    ? "Super Administrator"
+    : ({
+      tenant_owner: "Managing Director",
+      admin: "Managing Director",
+      manager: "Operations Manager",
+      operations: "Operations Officer",
+      finance: "Finance Officer",
+      station_agent: "Station Manager",
+      rider: "Rider",
+      viewer: "Auditor",
+    }[user.tenantRole] ?? "Operations Officer");
+  const isSuperAdmin = user.systemRole === "super_admin";
   const [rolePermissions, setRolePermissions] = useState(defaultRolePermissions);
   const [roleWritePermissions, setRoleWritePermissions] = useState(defaultRoleWritePermissions);
   const [expandedGroup, setExpandedGroup] = useState(() => initialGroupKey ?? moduleByKey.get(initialModuleKey ?? "")?.groupKey ?? moduleByTitle.get(initialPage)?.groupKey ?? "workspace");
@@ -383,13 +314,24 @@ export default function NenoApp({
   const [trackingError, setTrackingError] = useState("");
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [hydrated, setHydrated] = useState(false);
   const [toast, setToast] = useState("");
   const workspaceMenuRef = useRef<HTMLDivElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const noticeMenuRef = useRef<HTMLDivElement>(null);
   const globalSearchRef = useRef<HTMLDivElement>(null);
   const globalSearchInputRef = useRef<HTMLInputElement>(null);
+
+  const refreshWorkspace = useCallback(async () => {
+    const data = await tenantApi<WorkspaceData>("/api/tenant/workspace");
+    setShipments(data.shipments);
+    setStations(data.stations);
+    setNotices(data.notices);
+    setModuleRecords(data.moduleRecords);
+    setCashflowEntries(data.cashflowEntries);
+    setManifests(data.manifests);
+    setDeliveries(data.deliveries);
+    return data;
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -488,118 +430,18 @@ export default function NenoApp({
   }, []);
 
   useEffect(() => {
+    let active = true;
     const timer = window.setTimeout(() => {
-      try {
-        const saved = window.localStorage.getItem("neno-courier-data");
-        if (saved) {
-          const data = JSON.parse(saved) as {
-            shipments?: Shipment[];
-            stations?: Station[];
-            notices?: Notice[];
-            moduleRecords?: ModuleRecord[];
-            cashflowEntries?: CashflowEntry[];
-            manifests?: DispatchManifest[];
-            deliveries?: DeliveryAssignment[];
-            activeRole?: string;
-            rolePermissions?: Record<string, string[]>;
-            roleWritePermissions?: Record<string, string[]>;
-          };
-          if (data.shipments) {
-            setShipments(data.shipments.map((shipment) => {
-              const legacyIndex = legacyShipmentIds.indexOf(shipment.id);
-              return legacyIndex < 0 ? shipment : initialShipments[legacyIndex];
-            }));
-          }
-          if (data.stations) {
-            const stationNames = new Set(initialStations.map((station) => station.name));
-            const savedByName = new Map(data.stations.map((station) => [station.name, station]));
-            const localizedStations = initialStations.map((station) => ({
-              ...station,
-              ...savedByName.get(station.name),
-            }));
-            const customStations = data.stations.filter((station) =>
-              !stationNames.has(station.name)
-              && !["Accra Central", "Lagos Island", "Kumasi Market", "Tema Harbour"].includes(station.name),
-            );
-            setStations([...localizedStations, ...customStations]);
-          }
-          if (data.notices) {
-            const localizedNotices = new Map(initialNotices.map((notice) => [notice.id, notice]));
-            setNotices(data.notices.map((notice) => localizedNotices.get(notice.id) ?? notice));
-          }
-          if (data.moduleRecords) {
-            const retainedRecords = data.moduleRecords.filter((record) => !/-demo-\d+$/.test(record.id));
-            setModuleRecords([...retainedRecords, ...createDemoRecords()]);
-          }
-          if (data.cashflowEntries) setCashflowEntries(data.cashflowEntries);
-          if (data.manifests) setManifests(data.manifests);
-          if (data.deliveries) setDeliveries(data.deliveries);
-          if (data.activeRole && availableRoles.includes(data.activeRole)) setActiveRole(data.activeRole);
-          if (data.rolePermissions) {
-            const savedPermissions = { ...data.rolePermissions };
-            for (const role of ["Super Administrator", "Managing Director"]) {
-              const rolePermissions = savedPermissions[role];
-              if (rolePermissions && !rolePermissions.includes("rider-portal")) {
-                savedPermissions[role] = [...rolePermissions, "rider-portal"];
-              }
-            }
-            const savedRiderPermissions = savedPermissions.Rider;
-            if (savedRiderPermissions?.includes("courier-operations") && !savedRiderPermissions.includes("rider-portal")) {
-              savedPermissions.Rider = [...savedRiderPermissions.filter((key) => key !== "courier-operations"), "rider-portal"];
-            }
-            setRolePermissions(savedPermissions);
-          }
-          if (data.roleWritePermissions) {
-            const savedWritePermissions = { ...data.roleWritePermissions };
-            for (const role of ["Super Administrator", "Managing Director"]) {
-              const rolePermissions = savedWritePermissions[role];
-              if (rolePermissions && !rolePermissions.includes("rider-portal")) {
-                savedWritePermissions[role] = [...rolePermissions, "rider-portal"];
-              }
-            }
-            const savedRiderWritePermissions = savedWritePermissions.Rider;
-            if (savedRiderWritePermissions?.includes("courier-operations") && !savedRiderWritePermissions.includes("rider-portal")) {
-              savedWritePermissions.Rider = [...savedRiderWritePermissions.filter((key) => key !== "courier-operations"), "rider-portal"];
-            }
-            setRoleWritePermissions(savedWritePermissions);
-          }
-        }
-      } catch (error) {
-        console.error("Could not load saved Neno Courier data.", error);
-      } finally {
-        setHydrated(true);
-      }
+      refreshWorkspace().catch((error: unknown) => {
+        console.error("Could not load the Neno Courier workspace.", error);
+        if (active) setToast(error instanceof Error ? error.message : "Could not load workspace data.");
+      });
     }, 0);
     return () => {
+      active = false;
       window.clearTimeout(timer);
     };
-  }, []);
-
-  useEffect(() => {
-    if (window.location.pathname !== "/") return;
-    const legacyRoute = new URLSearchParams(window.location.search).get("workspace");
-    if (legacyRoute) router.replace(routeForPage(pageForRoute(legacyRoute)));
-  }, [router]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    try {
-      window.localStorage.setItem("neno-courier-data", JSON.stringify({
-        shipments,
-        stations,
-        notices,
-        moduleRecords,
-        cashflowEntries,
-        manifests,
-        deliveries,
-        activeRole,
-        rolePermissions,
-        roleWritePermissions,
-      }));
-    } catch (error) {
-      console.error("Could not save Neno Courier data in this browser.", error);
-    }
-  }, [shipments, stations, notices, moduleRecords, cashflowEntries, manifests, deliveries, activeRole, rolePermissions, roleWritePermissions, hydrated]);
+  }, [refreshWorkspace]);
 
   useEffect(() => {
     if (!toast) return;
@@ -699,14 +541,14 @@ export default function NenoApp({
   const networkOccupancy = totalStationCapacity > 0
     ? Math.round(stationMetrics.reduce((sum, station) => sum + station.activeParcels, 0) / totalStationCapacity * 100)
     : 0;
-  const canWriteOperations = (roleWritePermissions[activeRole] ?? []).includes("courier-operations");
-  const canWriteStations = (roleWritePermissions[activeRole] ?? []).includes("station-management");
+  const canWriteOperations = isSuperAdmin || (roleWritePermissions[activeRole] ?? []).includes("courier-operations");
+  const canWriteStations = isSuperAdmin || (roleWritePermissions[activeRole] ?? []).includes("station-management");
 
   const currentModule = activeModuleKey ? moduleByKey.get(activeModuleKey) : moduleByTitle.get(activePage);
 
   function navigate(page: string, groupKey?: string) {
     const entry = modules.find((module) => module.title === page && (!groupKey || module.groupKey === groupKey));
-    router.push(entry ? `/${entry.key}` : routeForPage(page));
+    router.push(`/${user.tenantSlug}${entry ? `/${entry.key}` : routeForPage(page)}`);
     setActivePage(page);
     setActiveModuleKey(entry?.key ?? moduleByTitle.get(page)?.key ?? "");
     if (entry) setExpandedGroup(entry.groupKey);
@@ -746,275 +588,158 @@ export default function NenoApp({
     setSelectedShipment(null);
   }
 
-  function updateShipmentStatus(id: string, nextStatus: ShipmentStatus, eventDetail?: string, eventLocation?: string) {
+  async function updateShipmentStatus(id: string, nextStatus: ShipmentStatus, eventDetail?: string, eventLocation?: string) {
     const shipment = shipments.find((item) => item.id === id);
     if (!shipment || shipment.status === nextStatus) return;
     const detail = eventDetail ?? (nextStatus === "At pickup station" || nextStatus === "Awaiting collection"
-      ? "Arrived at destination station — in-app notifications queued for recipient and operations"
+      ? "Parcel received at the destination station and ready for recipient collection."
       : nextStatus === "Arrived at destination station"
         ? "Manifest arrival recorded; station receipt is pending"
       : nextStatus === "Delivered"
-        ? "Delivery marked complete in the demo; verified proof of delivery is not connected"
+        ? "Delivery marked complete."
         : nextStatus === "Delayed"
           ? "Delivery exception reported — operations team notified"
           : `Shipment status updated to ${nextStatus.toLowerCase()}`);
-    const event: ShipmentEvent = {
-      status: nextStatus,
-      detail,
-      location: eventLocation ?? (["At pickup station", "Awaiting collection", "Arrived at destination station", "Delivered"].includes(nextStatus) ? shipment.station : shipment.to),
-      time: `Today, ${formatKenyanTime()}`,
-      actor: activeRole,
-    };
-    setShipments((current) => current.map((item) => item.id === id ? { ...item, status: nextStatus, date: event.time, events: [event, ...item.events] } : item));
-    if (["At pickup station", "Awaiting collection"].includes(nextStatus)) {
-      setNotices((current) => [{ id: Date.now(), title: "Parcel arrived at destination", detail: `${id} · In-app notifications queued for transporter and recipient.`, time: "Just now", unread: true, kind: "arrival" }, ...current]);
-    } else if (nextStatus === "Delayed") {
-      setNotices((current) => [{ id: Date.now(), title: "Delivery exception reported", detail: `${id} · Operations team has been notified.`, time: "Just now", unread: true, kind: "delay" }, ...current]);
-    } else if (nextStatus === "Delivered") {
-      setNotices((current) => [{ id: Date.now(), title: "Shipment successfully delivered", detail: `${id} · Proof of delivery is available.`, time: "Just now", unread: true, kind: "delivery" }, ...current]);
+    try {
+      await tenantApi(`/api/tenant/shipments/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          status: nextStatus,
+          detail,
+          location: eventLocation ?? shipment.station,
+        }),
+      });
+      const workspace = await refreshWorkspace();
+      setSelectedShipment((current) => current?.id === id
+        ? workspace.shipments.find((item) => item.id === id) ?? null
+        : current);
+      setToast(`Shipment ${id} marked ${nextStatus.toLowerCase()}.`);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not update shipment status.");
     }
-    if (nextStatus === "Delivered" && ["At pickup station", "Awaiting collection"].includes(shipment.status)) {
-      setStations((current) => current.map((station) => station.name === shipment.station
-        ? { ...station, parcels: Math.max(0, station.parcels - 1) }
-        : station));
-    }
-    setSelectedShipment((current) => current?.id === id ? { ...current, status: nextStatus, events: [event, ...current.events] } : current);
-    setToast(["At pickup station", "Awaiting collection"].includes(nextStatus) ? "Station arrival saved · in-app notifications queued" : `Shipment marked ${nextStatus.toLowerCase()}`);
   }
 
-  function createManifest(manifest: DispatchManifest) {
-    const conflictingShipment = manifest.shipmentIds.find((waybill) => manifests.some((existing) =>
-      existing.shipmentIds.includes(waybill) && ["Draft", "Dispatched"].includes(existing.status),
-    ));
-    if (conflictingShipment) {
-      setToast(`${conflictingShipment} is already assigned to an active manifest.`);
-      return;
+  async function createManifest(manifest: DispatchManifest) {
+    try {
+      const created = await tenantApi<{ id: string }>("/api/tenant/manifests", {
+        method: "POST",
+        body: JSON.stringify({
+          shipmentIds: manifest.shipmentIds,
+          destination: manifest.destination,
+          vehicle: manifest.vehicle,
+          driver: manifest.driver,
+          driverPhone: manifest.driverPhone,
+          route: manifest.route,
+          departureAt: manifest.departureAt,
+          expectedArrival: manifest.expectedArrival,
+        }),
+      });
+      await refreshWorkspace();
+      setToast(`Draft manifest ${created.id} created.`);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not create manifest.");
     }
-    setManifests((current) => [manifest, ...current]);
-    setShipments((current) => current.map((shipment) => {
-      if (!manifest.shipmentIds.includes(shipment.id)) return shipment;
-      const event: ShipmentEvent = {
-        status: "Ready for dispatch",
-        detail: `Added to manifest ${manifest.id} for ${manifest.destination}.`,
-        location: shipment.station,
-        time: "Just now",
-        actor: activeRole,
-      };
-      return { ...shipment, status: "Ready for dispatch", manifestId: manifest.id, events: [event, ...shipment.events] };
-    }));
-    setToast(`Draft manifest ${manifest.id} created with ${manifest.shipmentIds.length} parcel(s).`);
   }
 
-  function updateManifest(manifestId: string, action: "dispatch" | "arrive" | "close", detail?: string) {
-    const manifest = manifests.find((item) => item.id === manifestId);
-    if (!manifest) {
-      setToast(`Manifest ${manifestId} was not found.`);
-      return;
+  async function updateManifest(manifestId: string, action: "dispatch" | "arrive" | "close", detail?: string) {
+    try {
+      await tenantApi(`/api/tenant/manifests/${encodeURIComponent(manifestId)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ action, discrepancy: detail }),
+      });
+      await refreshWorkspace();
+      setToast(`Manifest ${manifestId} ${action === "arrive" ? "arrival recorded" : `${action}ed`}.`);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : `Could not ${action} manifest.`);
     }
-    if (action === "dispatch" && manifest.status === "Draft") {
-      setManifests((current) => current.map((item) => item.id === manifestId ? { ...item, status: "Dispatched" } : item));
-      manifest.shipmentIds.forEach((waybill) => updateShipmentStatus(waybill, "Dispatched", `Departed on manifest ${manifest.id} with ${manifest.vehicle} and driver ${manifest.driver}.`, manifest.route));
-      setToast(`Manifest ${manifest.id} dispatched. Station arrival is still pending.`);
-      return;
-    }
-    if (action === "arrive" && manifest.status === "Dispatched") {
-      setManifests((current) => current.map((item) => item.id === manifestId ? { ...item, status: "Arrived", receivedBy: activeRole, discrepancyNotes: detail || "" } : item));
-      manifest.shipmentIds.forEach((waybill) => updateShipmentStatus(waybill, "Arrived at destination station", `Manifest ${manifest.id} received at ${manifest.destination}${detail ? `; discrepancy: ${detail}` : "; no discrepancy recorded"}.`, manifest.destination));
-      setStations((current) => current.map((station) => station.name === manifest.destination
-        ? { ...station, parcels: station.parcels + manifest.shipmentIds.length }
-        : station));
-      setNotices((current) => [{
-        id: Date.now(),
-        title: `Manifest arrived at ${manifest.destination}`,
-        detail: `${manifest.id} · ${manifest.shipmentIds.length} parcel(s) need receiving verification.`,
-        time: "Just now",
-        unread: true,
-        kind: "arrival",
-      }, ...current]);
-      setToast(`Arrival recorded for ${manifest.id}; verify each parcel at the station.`);
-      return;
-    }
-    if (action === "close" && manifest.status === "Arrived") {
-      setManifests((current) => current.map((item) => item.id === manifestId ? { ...item, status: "Closed" } : item));
-      setToast(`Manifest ${manifest.id} closed.`);
-      return;
-    }
-    setToast(`Cannot ${action} a manifest in ${manifest.status} status.`);
   }
 
-  function createDeliveryAssignment(assignment: DeliveryAssignment) {
-    if (deliveries.some((item) => item.waybill === assignment.waybill && ["Assigned", "Out for delivery"].includes(item.status))) {
-      setToast(`${assignment.waybill} already has an active delivery assignment.`);
-      return;
+  async function createDeliveryAssignment(assignment: DeliveryAssignment) {
+    try {
+      const created = await tenantApi<{ id: string }>("/api/tenant/deliveries", {
+        method: "POST",
+        body: JSON.stringify({
+          waybill: assignment.waybill,
+          rider: assignment.rider,
+          riderPhone: assignment.riderPhone,
+          route: assignment.route,
+          instructions: assignment.instructions,
+          scheduledAt: assignment.scheduledAt,
+        }),
+      });
+      await refreshWorkspace();
+      setToast(`Delivery ${created.id} assigned to ${assignment.rider}.`);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not assign delivery.");
     }
-    setDeliveries((current) => [assignment, ...current]);
-    setToast(`Delivery ${assignment.id} assigned to ${assignment.rider}.`);
   }
 
-  function updateDeliveryAssignment(assignmentId: string, nextStatus: DeliveryAssignment["status"], recipientName: string, proofNotes: string) {
-    const assignment = deliveries.find((item) => item.id === assignmentId);
-    if (!assignment) {
-      setToast(`Delivery assignment ${assignmentId} was not found.`);
-      return;
+  async function updateDeliveryAssignment(assignmentId: string, nextStatus: DeliveryAssignment["status"], recipientName: string, proofNotes: string) {
+    try {
+      await tenantApi(`/api/tenant/deliveries/${encodeURIComponent(assignmentId)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: nextStatus, recipientName, proofNotes }),
+      });
+      await refreshWorkspace();
+      setToast(`Delivery ${assignmentId} updated: ${nextStatus}.`);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not update delivery.");
     }
-    if (nextStatus === "Delivered" && (!recipientName || !proofNotes)) {
-      setToast("Enter the recipient name and handover notes before recording delivery.");
-      return;
-    }
-    const attemptCount = assignment.attemptCount + (nextStatus === "Delivery attempted" ? 1 : 0);
-    setDeliveries((current) => current.map((item) => item.id === assignmentId ? {
-      ...item,
-      status: nextStatus,
-      attemptCount,
-      recipientName: recipientName || item.recipientName,
-      proofNotes: proofNotes || item.proofNotes,
-      completedAt: ["Delivered", "Returned to station"].includes(nextStatus) ? formatKenyanDateTime() : item.completedAt,
-    } : item));
-    if (nextStatus === "Out for delivery") {
-      updateShipmentStatus(assignment.waybill, "Out for delivery", `Assigned to rider ${assignment.rider}; route ${assignment.route}.`);
-    } else if (nextStatus === "Delivered") {
-      updateShipmentStatus(assignment.waybill, "Delivered", `Recipient ${recipientName} confirmed handover. Demo note: ${proofNotes}. No verified signature or photo was captured.`);
-    } else if (nextStatus === "Delivery attempted") {
-      updateShipmentStatus(assignment.waybill, "Delivery attempted", `Delivery attempt ${attemptCount} by ${assignment.rider}${proofNotes ? `: ${proofNotes}` : ""}.`);
-    } else if (nextStatus === "Returned to station") {
-      updateShipmentStatus(assignment.waybill, "Returned", `Returned to station by ${assignment.rider}${proofNotes ? `: ${proofNotes}` : ""}.`);
-    }
-    setToast(`Delivery ${assignment.id} updated: ${nextStatus}.`);
   }
 
-  function addShipment(event: FormEvent<HTMLFormElement>) {
+  async function addShipment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const sender = String(form.get("sender")).trim();
-    const recipient = String(form.get("recipient")).trim();
-    const from = String(form.get("from")).trim();
-    const to = String(form.get("to")).trim();
-    const originStation = String(form.get("originStation")).trim();
-    const destinationStation = String(form.get("destinationStation")).trim();
-    const shippingCharges = Number(form.get("shippingCharges"));
-    const additionalCharges = Number(form.get("additionalCharges") || 0);
-    const discount = Number(form.get("discount") || 0);
-    const taxRate = Number(form.get("taxRate") || 0);
-    const subtotal = shippingCharges + additionalCharges - discount;
-    if (subtotal < 0 || !Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) {
-      setToast("Check the shipment discounts and tax rate before saving.");
-      return;
-    }
-    const tax = subtotal * taxRate / 100;
-    const total = Number((subtotal + tax).toFixed(2));
-    const paymentStatus = String(form.get("paymentStatus")) as Shipment["paymentStatus"];
-    const year = new Date().getFullYear();
-    let sequence = 8422 + Math.max(0, shipments.length - initialShipments.length);
-    let id = `NNC-${year}-${String(sequence).padStart(5, "0")}`;
-    while (shipments.some((shipment) => shipment.id === id)) {
-      sequence += 1;
-      id = `NNC-${year}-${String(sequence).padStart(5, "0")}`;
-    }
-    const shipment: Shipment = {
-      id,
-      sender,
-      recipient,
-      from,
-      to,
-      station: destinationStation,
-      service: String(form.get("service")),
-      status: "Booked",
-      date: "Just now",
-      amount: total,
-      originStation,
-      destinationStation,
-      senderPhone: String(form.get("senderPhone")).trim(),
-      senderEmail: String(form.get("senderEmail")).trim(),
-      senderAddress: String(form.get("senderAddress")).trim(),
-      recipientPhone: String(form.get("recipientPhone")).trim(),
-      recipientEmail: String(form.get("recipientEmail")).trim(),
-      deliveryAddress: String(form.get("deliveryAddress")).trim(),
-      category: String(form.get("category")),
-      description: String(form.get("description")).trim(),
-      quantity: Number(form.get("quantity") || 1),
-      weightKg: Number(form.get("weightKg") || 0),
-      dimensions: String(form.get("dimensions")).trim(),
-      declaredValue: Number(form.get("declaredValue") || 0),
-      deliveryMethod: String(form.get("deliveryMethod")) as Shipment["deliveryMethod"],
-      expectedDeliveryDate: String(form.get("expectedDeliveryDate")),
-      shippingCharges,
-      additionalCharges,
-      discount,
-      tax,
-      paymentMethod: String(form.get("paymentMethod")),
-      paymentStatus,
-      internalNotes: String(form.get("internalNotes")).trim(),
-      events: [{ status: "Booked", detail: "Shipment booking created; waybill assigned. Financial entries are local demo records.", location: originStation || from, time: "Just now", actor: activeRole }],
+    const text = (name: string) => String(form.get(name) ?? "").trim();
+    const number = (name: string, fallback = 0) => {
+      const value = text(name);
+      return value ? Number(value) : fallback;
     };
-    setShipments((current) => [shipment, ...current]);
-    const invoiceStatus = paymentStatus === "Paid — manually recorded" ? paymentStatus : paymentStatus === "Pay on collection" ? paymentStatus : "Awaiting payment";
-    const invoice: ModuleRecord = {
-      id: `invoice-${id}`,
-      moduleKey: slugForModule("Invoices"),
-      name: `Shipment invoice · ${id}`,
-      reference: id,
-      status: invoiceStatus,
-      owner: sender,
-      location: destinationStation,
-      amount: total,
-      notes: "Generated with shipment booking in the local browser demo. No payment processor is connected.",
-      updatedAt: formatKenyanDateTime(),
-      fields: { customer: sender, waybill: id, service: shipment.service, subtotal: String(subtotal), tax: String(tax), total: String(total), paymentStatus: invoiceStatus },
-    };
-    const linkedRecords: ModuleRecord[] = [invoice];
-    if (paymentStatus === "Paid — manually recorded") {
-      const paymentReference = `DEMO-PAY-${id}`;
-      linkedRecords.push(
-        {
-          id: `payment-${id}`,
-          moduleKey: slugForModule("Payments"),
-          name: `Manual booking payment · ${id}`,
-          reference: paymentReference,
-          status: "Paid — manually recorded",
-          owner: sender,
-          location: destinationStation,
-          amount: total,
-          notes: "Recorded as paid by a user in the demo; no money movement or provider confirmation occurred.",
-          updatedAt: formatKenyanDateTime(),
-          fields: { waybill: id, invoice: id, method: String(form.get("paymentMethod")), sourceReference: id, evidence: "Manual demo entry — unverified" },
-        },
-        {
-          id: `journal-${id}`,
-          moduleKey: slugForModule("Journal Entries"),
-          name: `Shipment revenue · ${id}`,
-          reference: paymentReference,
-          status: "Draft",
-          owner: activeRole,
-          location: destinationStation,
-          amount: total,
-          notes: "Balanced illustrative journal draft: debit cash clearing, credit courier revenue. Not posted to a live ledger.",
-          updatedAt: formatKenyanDateTime(),
-          fields: { name: `Shipment revenue · ${id}`, reference: paymentReference, debit: String(total), credit: String(total), owner: activeRole, status: "Draft", notes: "Debit: Demo cash clearing; credit: Demo courier revenue.", sourceReference: id },
-        },
-      );
+    try {
+      const created = await tenantApi<{ waybill: string }>("/api/tenant/shipments", {
+        method: "POST",
+        body: JSON.stringify({
+          sender: text("sender"),
+          recipient: text("recipient"),
+          from: text("from"),
+          to: text("to"),
+          originStation: text("originStation"),
+          destinationStation: text("destinationStation"),
+          service: text("service"),
+          category: text("category"),
+          description: text("description"),
+          quantity: number("quantity", 1),
+          weightKg: number("weightKg"),
+          dimensions: text("dimensions"),
+          declaredValue: number("declaredValue"),
+          deliveryMethod: text("deliveryMethod"),
+          expectedDeliveryDate: text("expectedDeliveryDate"),
+          shippingCharges: number("shippingCharges"),
+          additionalCharges: number("additionalCharges"),
+          discount: number("discount"),
+          taxRate: number("taxRate"),
+          paymentMethod: text("paymentMethod"),
+          paymentStatus: text("paymentStatus"),
+          internalNotes: text("internalNotes"),
+          senderPhone: text("senderPhone"),
+          senderEmail: text("senderEmail"),
+          senderAddress: text("senderAddress"),
+          recipientPhone: text("recipientPhone"),
+          recipientEmail: text("recipientEmail"),
+          deliveryAddress: text("deliveryAddress"),
+        }),
+      });
+      await refreshWorkspace();
+      setModal(null);
+      setActivePage("Shipments & Consignments");
+      navigate("Shipments & Consignments");
+      setSearch("");
+      setStatusFilter("All status");
+      setShipmentPage(1);
+      setToast(`Shipment ${created.waybill} booked and waybill assigned.`);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not create shipment.");
     }
-    setModuleRecords((current) => [...linkedRecords, ...current]);
-    if (paymentStatus === "Paid — manually recorded") {
-      setCashflowEntries((current) => [{
-        id: `cashflow-shipment-${id}`,
-        type: "Income",
-        category: "Shipment charges",
-        amount: total,
-        date: new Date().toISOString().slice(0, 10),
-        station: destinationStation,
-        reference: id,
-        description: `Manual demo payment recorded for ${id}; unverified.`,
-      }, ...current]);
-    }
-    setModal(null);
-    setActivePage("Shipments & Consignments");
-    navigate("Shipments & Consignments");
-    setSearch("");
-    setStatusFilter("All status");
-    setShipmentPage(1);
-    setToast(paymentStatus === "Paid — manually recorded"
-      ? `Shipment ${id} booked; demo invoice, payment note and unposted journal draft were created.`
-      : `Shipment ${id} booked; invoice ${invoice.reference} created with ${invoice.status.toLowerCase()} status.`);
   }
 
   async function importShipmentCsv(event: ChangeEvent<HTMLInputElement>) {
@@ -1044,10 +769,7 @@ export default function NenoApp({
         const value = getCell(row, key);
         return value ? Number(value) : fallback;
       };
-      const year = new Date().getFullYear();
-      let sequence = 8422 + Math.max(0, shipments.length - initialShipments.length);
-      const imported: Shipment[] = [];
-      const invoices: ModuleRecord[] = [];
+      const imported: Record<string, unknown>[] = [];
       let skipped = 0;
 
       for (const row of rows.slice(1)) {
@@ -1071,70 +793,41 @@ export default function NenoApp({
           continue;
         }
 
-        let id = `NNC-${year}-${String(sequence).padStart(5, "0")}`;
-        while (shipments.some((shipment) => shipment.id === id) || imported.some((shipment) => shipment.id === id)) {
-          sequence += 1;
-          id = `NNC-${year}-${String(sequence).padStart(5, "0")}`;
-        }
-        sequence += 1;
         const originStation = getCell(row, "originstation", from);
         const destinationStation = getCell(row, "destinationstation", to);
-        const tax = Number((subtotal * taxRate / 100).toFixed(2));
-        const total = Number((subtotal + tax).toFixed(2));
-        const service = getCell(row, "service", "Standard");
-        const shipment: Shipment = {
-          id,
+        if (!originStation || !destinationStation || subtotal < 0) {
+          skipped += 1;
+          continue;
+        }
+        imported.push({
           sender,
           recipient,
           from,
           to,
-          service,
-          status: "Booked",
-          date: "Just now",
-          amount: total,
-          station: destinationStation,
           originStation,
           destinationStation,
+          service: getCell(row, "service", "Standard"),
+          category: getCell(row, "category", "Parcel"),
+          deliveryMethod: getCell(row, "deliverymethod", "Station pickup"),
+          expectedDeliveryDate: getCell(row, "expecteddeliverydate"),
+          senderAddress: getCell(row, "senderaddress"),
           senderPhone: getCell(row, "senderphone"),
+          senderEmail: getCell(row, "senderemail"),
+          recipientEmail: getCell(row, "recipientemail"),
           recipientPhone: getCell(row, "recipientphone"),
           description: getCell(row, "description"),
           quantity,
           weightKg,
+          dimensions: getCell(row, "dimensions"),
+          declaredValue: getNumber(row, "declaredvalue", 0),
           shippingCharges,
           additionalCharges,
           discount,
-          tax,
+          taxRate,
+          paymentMethod: getCell(row, "paymentmethod"),
           paymentStatus: "Awaiting payment",
           internalNotes: `Imported from ${file.name}.`,
-          events: [{
-            status: "Booked",
-            detail: "Shipment imported from CSV; waybill assigned. Financial entries are local demo records.",
-            location: originStation,
-            time: "Just now",
-            actor: activeRole,
-          }],
-        };
-        imported.push(shipment);
-        invoices.push({
-          id: `invoice-${id}`,
-          moduleKey: slugForModule("Invoices"),
-          name: `Shipment invoice · ${id}`,
-          reference: id,
-          status: "Awaiting payment",
-          owner: sender,
-          location: destinationStation,
-          amount: total,
-          notes: "Generated with shipment CSV import in the local browser demo. No payment processor is connected.",
-          updatedAt: formatKenyanDateTime(),
-          fields: {
-            customer: sender,
-            waybill: id,
-            service,
-            subtotal: String(subtotal),
-            tax: String(tax),
-            total: String(total),
-            paymentStatus: "Awaiting payment",
-          },
+          deliveryAddress: getCell(row, "deliveryaddress"),
         });
       }
 
@@ -1142,20 +835,23 @@ export default function NenoApp({
         setToast(`No shipments imported; ${skipped} row(s) need correction.`);
         return;
       }
-      setShipments((current) => [...imported, ...current]);
-      setModuleRecords((current) => [...invoices, ...current]);
+      const result = await tenantApi<{ shipments: { waybill: string }[] }>("/api/tenant/shipments/import", {
+        method: "POST",
+        body: JSON.stringify({ shipments: imported }),
+      });
+      await refreshWorkspace();
       setActivePage("Shipments & Consignments");
       navigate("Shipments & Consignments");
       setSearch("");
       setStatusFilter("All status");
       setShipmentPage(1);
-      setToast(`${imported.length} shipment(s) imported with linked invoices${skipped ? `; ${skipped} invalid row(s) skipped` : ""}.`);
+      setToast(`${result.shipments.length} shipment(s) imported${skipped ? `; ${skipped} invalid row(s) skipped` : ""}.`);
     } catch (error) {
       setToast(error instanceof Error ? error.message : "Unable to read the selected CSV file.");
     }
   }
 
-  function addStation(event: FormEvent<HTMLFormElement>) {
+  async function addStation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const name = String(form.get("stationName")).trim();
@@ -1164,26 +860,31 @@ export default function NenoApp({
       setToast("A station with that name or station code already exists.");
       return;
     }
-    const station: Station = {
-      code,
-      name,
-      location: String(form.get("stationLocation")).trim(),
-      county: String(form.get("stationCounty")).trim(),
-      phone: String(form.get("stationPhone")).trim(),
-      email: String(form.get("stationEmail")).trim(),
-      manager: String(form.get("stationManager")).trim(),
-      capacity: Number(form.get("stationCapacity")),
-      operatingHours: String(form.get("operatingHours")).trim(),
-      mpesaTill: String(form.get("mpesaTill")).trim(),
-      parcels: 0,
-      status: "Open",
-    };
-    setStations((current) => [...current, station]);
-    setModal(null);
-    setToast(`${name} added to your pickup network`);
+    try {
+      await tenantApi("/api/tenant/stations", {
+        method: "POST",
+        body: JSON.stringify({
+          code,
+          name,
+          location: String(form.get("stationLocation")).trim(),
+          county: String(form.get("stationCounty")).trim(),
+          phone: String(form.get("stationPhone")).trim(),
+          email: String(form.get("stationEmail")).trim(),
+          manager: String(form.get("stationManager")).trim(),
+          capacity: Number(form.get("stationCapacity")),
+          operatingHours: String(form.get("operatingHours")).trim(),
+          mpesaTill: String(form.get("mpesaTill")).trim(),
+        }),
+      });
+      await refreshWorkspace();
+      setModal(null);
+      setToast(`${name} added to your pickup network.`);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not add station.");
+    }
   }
 
-  function addCashflowEntry(event: FormEvent<HTMLFormElement>) {
+  async function addCashflowEntry(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const amount = Number(form.get("amount"));
@@ -1197,24 +898,69 @@ export default function NenoApp({
       setToast("Enter a valid amount, category, date, station and description.");
       return;
     }
-    const entry: CashflowEntry = {
-      id: `cashflow-${Date.now()}`,
-      type: cashflowType,
-      category,
-      amount,
-      date,
-      station,
-      reference: reference || `LOCAL-${Date.now()}`,
-      description,
-    };
-    setCashflowEntries((current) => [entry, ...current]);
-    setModal(null);
-    setToast(`${cashflowType} entry recorded in this browser.`);
+    try {
+      await tenantApi("/api/tenant/finance", {
+        method: "POST",
+        body: JSON.stringify({ type: cashflowType, category, amount, date, station, reference, description }),
+      });
+      await refreshWorkspace();
+      setModal(null);
+      setToast(`${cashflowType} entry recorded.`);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not record financial entry.");
+    }
   }
 
-  function markAllRead() {
-    setNotices((current) => current.map((notice) => ({ ...notice, unread: false })));
-    setToast("All notifications marked as read");
+  async function markAllRead() {
+    try {
+      await tenantApi("/api/tenant/notifications", { method: "PATCH" });
+      await refreshWorkspace();
+      setToast("All notifications marked as read.");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not update notifications.");
+    }
+  }
+
+  async function updateStationStatus(station: Station, status: Station["status"]) {
+    if (!station.id) {
+      setToast("This station does not have a database identifier.");
+      return;
+    }
+    try {
+      await tenantApi(`/api/tenant/stations/${encodeURIComponent(station.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      await refreshWorkspace();
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not update station.");
+    }
+  }
+
+  async function saveModuleRecord(record: ModuleRecord, method: "POST" | "PATCH") {
+    try {
+      await tenantApi(
+        method === "POST" ? "/api/tenant/modules" : `/api/tenant/modules/${encodeURIComponent(record.id)}`,
+        {
+          method,
+          body: JSON.stringify(record),
+        },
+      );
+      await refreshWorkspace();
+      setToast(method === "POST" ? "Record created." : "Record updated.");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not save this record.");
+    }
+  }
+
+  async function deleteModuleRecord(recordId: string) {
+    try {
+      await tenantApi(`/api/tenant/modules/${encodeURIComponent(recordId)}`, { method: "DELETE" });
+      await refreshWorkspace();
+      setToast("Record deleted.");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not delete this record.");
+    }
   }
 
   function exportShipments() {
@@ -1225,7 +971,7 @@ export default function NenoApp({
   function exportAnalytics() {
     downloadJson("neno-analytics.json", {
       generatedAt: new Date().toISOString(),
-      source: "Current browser workspace records",
+      source: `${user.tenantName} tenant database`,
       shipmentCount: shipments.length,
       deliveryCount: shipments.filter((shipment) => shipment.status === "Delivered").length,
       delayedCount: shipments.filter((shipment) => shipment.status === "Delayed").length,
@@ -1296,7 +1042,7 @@ export default function NenoApp({
     return (
       <>
         <div className="welcome-row">
-          <div><p className="eyebrow">{formatKenyanDate()}</p><h1>Operations overview</h1><p className="page-intro">A live summary of the shipment records saved in this browser.</p></div>
+          <div><p className="eyebrow">{formatKenyanDate()}</p><h1>Operations overview</h1><p className="page-intro">A live summary of shipment and finance records in the tenant database.</p></div>
           <div className="welcome-actions"><button className="button button-outline" onClick={exportAnalytics}><Download size={16} /> Export report</button>{canWriteOperations && <button className="button button-primary" onClick={() => setModal("shipment")}><Plus size={17} /> New shipment</button>}</div>
         </div>
         <section className="metrics-grid">
@@ -1380,7 +1126,7 @@ export default function NenoApp({
           <StatCard icon={Activity} tone="orange" tag="Network capacity" label="Station occupancy" value={`${networkOccupancy}%`} caption="Based on linked active parcels" href="#station-list" />
         </section>
         <section className="station-cards" id="station-list">{stationMetrics.map(({ station, activeParcels, occupancy, awaitingCollection, collectedToday }) => {
-          return <article className="panel station-card" key={station.name}><div className="station-card-top"><span className="large-station-icon"><Warehouse size={20} /></span><button className="icon-button" aria-label={`More options for ${station.name}`} onClick={() => setToast(`${station.name} · ${station.manager}`)}><MoreHorizontal size={19} /></button></div><div className="station-card-title"><div><h2>{station.name}</h2><p><MapPin size={13} />{station.location}</p></div><select disabled={!canWriteStations} className={`station-status-select ${station.status.toLowerCase()}`} aria-label={`Set ${station.name} status`} value={station.status} onChange={(event) => setStations((current) => current.map((item) => item.name === station.name ? { ...item, status: event.target.value as Station["status"] } : item))}><option>Open</option><option>Busy</option><option>Closed</option></select></div><div className="station-manager"><span className="avatar avatar-small">{initialFor(station.manager)}</span><span>Managed by <strong>{station.manager}</strong></span></div><div className="station-capacity"><div><span>Active linked parcels</span><strong>{activeParcels} <small>/ {station.capacity}</small></strong></div><div className="load-track"><i style={{ width: `${occupancy}%` }} /></div></div><div className="station-card-stats"><div><span>Awaiting pickup</span><strong>{awaitingCollection}</strong></div><div><span>Collected today</span><strong>{collectedToday}</strong></div></div><div className="station-card-footer"><span className="station-open"><i />           {station.status === "Closed" ? "Currently closed" : station.operatingHours || "Hours not configured"}</span><button className="text-button" onClick={() => { setSearch(station.name); setStatusFilter("At pickup station"); setShipmentPage(1); navigate("Shipments"); }}>View parcels <ArrowRight size={13} /></button></div>{(station.code || station.county || station.phone || station.email || station.mpesaTill) && <div className="station-extra-details">{station.code && <span>Code <strong>{station.code}</strong></span>}{station.county && <span>County <strong>{station.county}</strong></span>}{station.phone && <span>Phone <strong>{station.phone}</strong></span>}{station.email && <span>Email <strong>{station.email}</strong></span>}{station.mpesaTill && <span>M-Pesa Till <strong>{station.mpesaTill}</strong></span>}</div>}</article>;
+          return <article className="panel station-card" key={station.name}><div className="station-card-top"><span className="large-station-icon"><Warehouse size={20} /></span><button className="icon-button" aria-label={`More options for ${station.name}`} onClick={() => setToast(`${station.name} · ${station.manager}`)}><MoreHorizontal size={19} /></button></div><div className="station-card-title"><div><h2>{station.name}</h2><p><MapPin size={13} />{station.location}</p></div><select disabled={!canWriteStations} className={`station-status-select ${station.status.toLowerCase()}`} aria-label={`Set ${station.name} status`} value={station.status} onChange={(event) => updateStationStatus(station, event.target.value as Station["status"])}><option>Open</option><option>Busy</option><option>Closed</option></select></div><div className="station-manager"><span className="avatar avatar-small">{initialFor(station.manager)}</span><span>Managed by <strong>{station.manager}</strong></span></div><div className="station-capacity"><div><span>Active linked parcels</span><strong>{activeParcels} <small>/ {station.capacity}</small></strong></div><div className="load-track"><i style={{ width: `${occupancy}%` }} /></div></div><div className="station-card-stats"><div><span>Awaiting pickup</span><strong>{awaitingCollection}</strong></div><div><span>Collected today</span><strong>{collectedToday}</strong></div></div><div className="station-card-footer"><span className="station-open"><i />           {station.status === "Closed" ? "Currently closed" : station.operatingHours || "Hours not configured"}</span><button className="text-button" onClick={() => { setSearch(station.name); setStatusFilter("At pickup station"); setShipmentPage(1); navigate("Shipments"); }}>View parcels <ArrowRight size={13} /></button></div>{(station.code || station.county || station.phone || station.email || station.mpesaTill) && <div className="station-extra-details">{station.code && <span>Code <strong>{station.code}</strong></span>}{station.county && <span>County <strong>{station.county}</strong></span>}{station.phone && <span>Phone <strong>{station.phone}</strong></span>}{station.email && <span>Email <strong>{station.email}</strong></span>}{station.mpesaTill && <span>M-Pesa Till <strong>{station.mpesaTill}</strong></span>}</div>}</article>;
         })}</section>
         <section className="panel recent-panel station-arrivals" id="station-arrivals">
           <div className="panel-heading"><div><h2>Ready for collection</h2><p>Update a parcel when the recipient picks it up.</p></div><button className="button button-outline button-small" onClick={() => { setStatusFilter("At pickup station"); setShipmentPage(1); navigate("Shipments"); }}>View all parcels <ArrowRight size={14} /></button></div>
@@ -1450,7 +1196,7 @@ export default function NenoApp({
     }));
     const maxIncome = Math.max(1, ...incomeByCategory.map((entry) => entry.total));
     const maxExpense = Math.max(1, ...expensesByCategory.map((entry) => entry.total));
-    const canRecordFinancials = (roleWritePermissions[activeRole] ?? []).includes("finance-accounting");
+    const canRecordFinancials = isSuperAdmin || (roleWritePermissions[activeRole] ?? []).includes("finance-accounting");
     return (
       <>
         <div className="welcome-row page-title-row">
@@ -1459,7 +1205,7 @@ export default function NenoApp({
         </div>
         <section className="metrics-grid"><StatCard icon={Package} tag="Current records" label="Shipments processed" value={shipmentMetrics.total} unit="in workspace" caption="All saved shipment records" href="#analytics-summary" /><StatCard icon={Check} tone="green" tag="Current status" label="Delivered" value={shipmentMetrics.delivered} unit="shipments" caption="Marked delivered" href="#analytics-summary" /><StatCard icon={Truck} tone="orange" tag="Current status" label="In transit" value={shipmentMetrics.inTransit} unit="shipments" caption="Marked in transit" href="#analytics-summary" /><StatCard icon={Activity} tone="purple" tag="Current status" label="Exceptions" value={exceptionCount} unit="shipments" caption="Need operations follow-up" href="#analytics-summary" /></section>
         <section className="dashboard-grid analytics-grid"><article className="panel route-panel analytics-routes"><div className="panel-heading"><div><h2>Route distribution</h2><p>Shipment volume grouped by origin and destination</p></div></div>{shipmentMetrics.routeCounts.map(([route, count], index) => <div className="route-performance" key={route}><div className="route-rank">{String(index + 1).padStart(2, "0")}</div><div className="route-detail"><div><strong>{route}</strong><span>{count} {count === 1 ? "shipment" : "shipments"}</span></div><div className="load-track"><i style={{ width: `${count / maxRouteCount * 100}%` }} /></div></div><strong className="route-percent">{shipmentMetrics.total ? `${Math.round(count / shipmentMetrics.total * 100)}%` : "0%"}</strong></div>)}{shipmentMetrics.routeCounts.length === 0 && <p className="empty-chart">Route analysis will appear after shipments are added.</p>}</article><article className="panel analytics-status"><div className="panel-heading"><div><h2>Operational status</h2><p>Shipment counts for statuses in use</p></div></div>{shipmentStatuses.filter((status) => shipments.some((shipment) => shipment.status === status)).map((status) => { const count = shipments.filter((shipment) => shipment.status === status).length; return <div className="analytics-status-row" key={status}><span><StatusBadge status={status} /></span><strong>{count}</strong><div className="load-track"><i style={{ width: `${count / shipmentMetrics.total * 100}%` }} /></div></div>; })}{shipmentMetrics.total === 0 && <p className="empty-chart">Status insights will appear after shipments are added.</p>}</article></section>
-        <section className="panel recent-panel" id="analytics-summary"><div className="panel-heading"><div><h2>Shipment summary</h2><p>Current local records; listed shipment charges are not the same as confirmed income.</p></div><span className="analytics-period">Current records</span></div><div className="report-summary-grid"><div><span>Total shipments</span><strong>{shipmentMetrics.total}</strong><small>Saved in this browser</small></div><div><span>Delivered shipments</span><strong>{shipmentMetrics.delivered}</strong><small>Current status count</small></div><div><span>Listed shipment value</span><strong>{formatCurrency(shipments.reduce((sum, item) => sum + item.amount, 0))}</strong><small>Sum of shipment amounts</small></div><div><span>Exceptions</span><strong className="orange-number">{exceptionCount}</strong><small>Need operations follow-up</small></div></div></section>
+        <section className="panel recent-panel" id="analytics-summary"><div className="panel-heading"><div><h2>Shipment summary</h2><p>Shipment charges are operational values and are not the same as confirmed income.</p></div><span className="analytics-period">Current records</span></div><div className="report-summary-grid"><div><span>Total shipments</span><strong>{shipmentMetrics.total}</strong><small>Tenant database</small></div><div><span>Delivered shipments</span><strong>{shipmentMetrics.delivered}</strong><small>Current status count</small></div><div><span>Listed shipment value</span><strong>{formatCurrency(shipments.reduce((sum, item) => sum + item.amount, 0))}</strong><small>Sum of shipment charges</small></div><div><span>Exceptions</span><strong className="orange-number">{exceptionCount}</strong><small>Need operations follow-up</small></div></div></section>
         <section className="panel recent-panel cashflow-panel">
           <div className="panel-heading">
             <div><h2>Income & operating expenses</h2><p>Record and review income and standard operating costs in Kenyan shillings.</p></div>
@@ -1499,7 +1245,7 @@ export default function NenoApp({
             </table>
           </div>
           <div className="table-pagination"><span>Showing <strong>{filteredCashflowEntries.length ? (visibleCashflowPage - 1) * cashflowPageSize + 1 : 0}–{Math.min(visibleCashflowPage * cashflowPageSize, filteredCashflowEntries.length)}</strong> of <strong>{filteredCashflowEntries.length}</strong> entries</span><div><button className="pagination-button" disabled={visibleCashflowPage === 1} onClick={() => setCashflowPage(visibleCashflowPage - 1)}><ChevronLeft size={14} /> Previous</button><span className="page-count">{visibleCashflowPage} / {cashflowPageCount}</span><button className="pagination-button" disabled={visibleCashflowPage === cashflowPageCount} onClick={() => setCashflowPage(visibleCashflowPage + 1)}>Next <ChevronRight size={14} /></button></div></div>
-          <p className="cashflow-disclaimer">Illustrative demo figures are not company accounts. Entries created here are saved only in this browser; manually recorded shipment payments are unverified.</p>
+          <p className="cashflow-disclaimer">Financial entries are stored in the tenant database. Manually recorded shipment payments have not been independently verified by a payment provider.</p>
         </section>
       </>
     );
@@ -1515,13 +1261,17 @@ export default function NenoApp({
   }
 
   function renderRolesPermissions() {
-    const permittedGroups = rolePermissions[activeRole] ?? [];
-    const writableGroups = roleWritePermissions[activeRole] ?? [];
+    const permittedGroups = isSuperAdmin
+      ? moduleGroups.map((group) => group.key)
+      : rolePermissions[activeRole] ?? [];
+    const writableGroups = isSuperAdmin
+      ? moduleGroups.map((group) => group.key)
+      : roleWritePermissions[activeRole] ?? [];
     return (
       <>
         <div className="welcome-row page-title-row">
           <div><p className="eyebrow">Administration / Access control</p><h1>Roles & permissions</h1><p className="page-intro">Configure which workspaces a role can see. This is a local preview, not production authentication.</p></div>
-          <label className="select-button role-selector"><Users size={15} /><select aria-label="Preview role" value={activeRole} onChange={(event) => setActiveRole(event.target.value)}>{availableRoles.map((role) => <option key={role}>{role}</option>)}</select><ChevronDown size={14} /></label>
+          <span className="select-button role-selector"><Users size={15} />Signed in as {activeRole}</span>
         </div>
         <div className="permission-warning"><ShieldCheck size={17} /><div><strong>Access-control preview only</strong><span>Changes persist in this browser. Enforce roles and permissions on a trusted server before production use.</span></div></div>
         <section className="panel permission-panel">
@@ -1572,10 +1322,10 @@ export default function NenoApp({
           <section className="panel settings-content">
             {settingsSection === "General" && <>
               <div className="settings-section-head"><span className="eyebrow">GENERAL</span><h2>Workspace profile</h2><p>Company details and regional display preferences.</p></div>
-              <div className="company-profile"><div className="company-mark">N</div><div><strong>Neno Courier</strong><span>Business workspace · Local demo configuration</span></div><span className="settings-status">Active</span></div>
+              <div className="company-profile"><div className="company-mark">{user.tenantName.charAt(0).toUpperCase()}</div><div><strong>{user.tenantName}</strong><span>Business workspace · Kenya</span></div><span className="settings-status">Active</span></div>
               <div className="settings-section-head settings-subhead"><h2>Regional preferences</h2><p>Defaults used to format dates and shipment values in this browser.</p></div>
               <div className="settings-two-fields"><div className="settings-field"><label htmlFor="settings-region">Default region</label><select id="settings-region" value={defaultRegion} disabled><option>Kenya</option></select></div><div className="settings-field"><label htmlFor="settings-currency">Currency display</label><select id="settings-currency" value={displayCurrency} disabled><option>KES · Kenyan Shilling</option></select></div></div>
-              <div className="settings-info-card"><span className="settings-info-icon"><Building2 size={18} /></span><div><strong>Workspace data is stored locally</strong><p>Company profile editing needs a connected workspace service. Regional preferences and panel layout are saved in this browser.</p></div></div>
+              <div className="settings-info-card"><span className="settings-info-icon"><Building2 size={18} /></span><div><strong>Workspace data is tenant-backed</strong><p>Shipment, station, finance and operational records are stored in the {user.tenantName} tenant database. Regional preferences and panel layout stay in this browser.</p></div></div>
             </>}
             {settingsSection === "Team & access" && <>
               <div className="settings-section-head"><span className="eyebrow">TEAM & ACCESS</span><h2>Workspace members</h2><p>Example team identities for this local preview. User accounts are not connected to sign-in.</p></div>
@@ -1583,8 +1333,8 @@ export default function NenoApp({
               <div className="settings-action-card"><div><strong>Role-based access</strong><p>Review which workspaces each preview role can read or update.</p></div><button className="button button-primary" onClick={() => navigate("Roles & Permissions")}>Manage permissions <ArrowRight size={15} /></button></div>
             </>}
             {settingsSection === "Notifications" && <>
-              <div className="settings-section-head"><span className="eyebrow">NOTIFICATIONS</span><h2>Notification channels</h2><p>See what this demo workspace can currently deliver.</p></div>
-              <div className="settings-channel-list"><article><span className="settings-channel-icon"><Bell size={18} /></span><div><strong>In-app notifications</strong><p>Shipment arrivals, delays and delivery updates appear in the workspace.</p></div><span className="settings-status">Available</span></article><article><span className="settings-channel-icon muted"><Zap size={18} /></span><div><strong>Email, SMS and push</strong><p>External delivery providers are not connected in this demo.</p></div><span className="settings-status unavailable">Not connected</span></article></div>
+              <div className="settings-section-head"><span className="eyebrow">NOTIFICATIONS</span><h2>Notification channels</h2><p>Delivery status for workspace notification channels.</p></div>
+              <div className="settings-channel-list"><article><span className="settings-channel-icon"><Bell size={18} /></span><div><strong>In-app notifications</strong><p>Shipment arrivals, delays and delivery updates appear in the workspace.</p></div><span className="settings-status">Available</span></article><article><span className="settings-channel-icon muted"><Zap size={18} /></span><div><strong>Email and SMS</strong><p>Messages are queued in the database; a delivery provider and worker are not configured.</p></div><span className="settings-status unavailable">Queued only</span></article></div>
               <button className="button button-outline settings-notice-action" onClick={markAllRead}><CheckCheck size={16} /> Mark all notifications as read</button>
             </>}
             {settingsSection === "Security" && <>
@@ -1614,7 +1364,9 @@ export default function NenoApp({
 
     const entry = activeModuleKey ? moduleByKey.get(activeModuleKey) : moduleByTitle.get(activePage);
     if (!entry) return renderOverview();
-    const permittedGroups = rolePermissions[activeRole] ?? [];
+    const permittedGroups = isSuperAdmin
+      ? moduleGroups.map((group) => group.key)
+      : rolePermissions[activeRole] ?? [];
     if (!permittedGroups.includes(entry.groupKey)) {
       return <section className="panel permission-denied"><ShieldCheck size={24} /><h1>Access not granted</h1><p>The {activeRole} role does not currently have access to {entry.groupTitle}.</p><button className="button button-outline" onClick={() => navigate("Roles & Permissions")}>Review role permissions</button></section>;
     }
@@ -1651,7 +1403,7 @@ export default function NenoApp({
           stations={stations}
           manifests={manifests}
           deliveries={deliveries}
-          canWrite={(roleWritePermissions[activeRole] ?? []).includes(entry.groupKey)}
+          canWrite={isSuperAdmin || (roleWritePermissions[activeRole] ?? []).includes(entry.groupKey)}
           activeRole={activeRole}
           onTransition={updateShipmentStatus}
           onCreateManifest={createManifest}
@@ -1668,11 +1420,11 @@ export default function NenoApp({
         key={entry.key}
         module={entry}
         records={moduleRecords}
-        canWrite={(roleWritePermissions[activeRole] ?? []).includes(entry.groupKey)}
+        canWrite={isSuperAdmin || (roleWritePermissions[activeRole] ?? []).includes(entry.groupKey)}
         shipments={shipmentSummary}
-        onCreate={(record) => setModuleRecords((current) => [record, ...current])}
-        onUpdate={(record) => setModuleRecords((current) => current.map((item) => item.id === record.id ? record : item))}
-        onDelete={(recordId) => setModuleRecords((current) => current.filter((item) => item.id !== recordId))}
+        onCreate={(record) => saveModuleRecord(record, "POST")}
+        onUpdate={(record) => saveModuleRecord(record, "PATCH")}
+        onDelete={deleteModuleRecord}
         onNotify={setToast}
         onOpenBooking={() => setModal("shipment")}
         onTrack={showTracking}
@@ -1698,7 +1450,7 @@ export default function NenoApp({
     integrations: Zap,
     administration: ShieldCheck,
   };
-  const visibleNavGroups = moduleGroups.filter((group) => !group.standalone && (rolePermissions[activeRole] ?? []).includes(group.key));
+  const visibleNavGroups = moduleGroups.filter((group) => !group.standalone && (isSuperAdmin || (rolePermissions[activeRole] ?? []).includes(group.key)));
   const workspaceCrumb = { label: "Home", onClick: () => navigate("Command Centre", "workspace") };
   const currentPageCrumb = {
     label: navigationItemLabels[activePage] ?? activePage,
@@ -1736,7 +1488,7 @@ export default function NenoApp({
     <div className={`app-shell ${mobileNavOpen ? "nav-open" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${sidebarResizing ? "sidebar-resizing" : ""}`} style={shellStyle}>
       {mobileNavOpen && <button className="mobile-backdrop" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} />}
       <aside className="sidebar">
-        <div className="brand-lockup"><div className="brand-symbol"><span /><span /><span /><span /></div><div><strong>neno<span>.</span></strong><small>COURIER & LOGISTICS</small></div><button className="sidebar-collapse" aria-label={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"} title={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"} onClick={() => setSidebarCollapsed((current) => !current)}>{sidebarCollapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}</button></div>
+        <div className="brand-lockup"><Image className="brand-lockup-mark" src="/logistic360-icon.svg" alt="" width={34} height={34} priority /><div><strong>Logistic360</strong><small>BY SILVA VALLEY TECHNOLOGIES</small></div><button className="sidebar-collapse" aria-label={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"} title={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"} onClick={() => setSidebarCollapsed((current) => !current)}>{sidebarCollapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}</button></div>
         <nav className="primary-nav">
           {visibleNavGroups.map((group) => {
             const GroupIcon = navIcons[group.key] ?? Activity;
@@ -1794,14 +1546,14 @@ export default function NenoApp({
             <button className="mobile-menu icon-button" aria-label="Open navigation" onClick={() => setMobileNavOpen(true)}><Menu size={20} /></button>
             <div className="workspace-menu-wrap" ref={workspaceMenuRef}>
               <button className="header-workspace-switch" aria-haspopup="menu" aria-expanded={workspaceMenuOpen} onClick={() => setWorkspaceMenuOpen((current) => !current)}>
-                <span className="workspace-icon">N</span><span><strong>Neno Courier</strong><small>Business workspace</small></span><ChevronDown size={15} />
+                <OrganizationWorkspaceLogo tenantName={user.tenantName} tenantSlug={user.tenantSlug} /><span><strong>{user.tenantName}</strong><small>Business workspace</small></span><ChevronDown size={15} />
               </button>
               {workspaceMenuOpen && <div className="header-dropdown workspace-dropdown" role="menu" aria-label="Select workspace">
                 <span className="dropdown-kicker">YOUR WORKSPACE</span>
-                <button className="workspace-option selected" role="menuitem" onClick={() => setWorkspaceMenuOpen(false)}><span className="workspace-icon">N</span><span><strong>Neno Courier</strong><small>Current workspace</small></span><Check size={16} /></button>
+                <button className="workspace-option selected" role="menuitem" onClick={() => setWorkspaceMenuOpen(false)}><OrganizationWorkspaceLogo tenantName={user.tenantName} tenantSlug={user.tenantSlug} /><span><strong>{user.tenantName}</strong><small>Current workspace</small></span><Check size={16} /></button>
                 <div className="dropdown-divider" />
                 <button className="dropdown-action" role="menuitem" onClick={() => { setWorkspaceMenuOpen(false); navigate("Settings"); }}><Building2 size={16} /> Workspace settings <ArrowRight size={14} /></button>
-                <p className="dropdown-footnote">Only one workspace is configured in this local demo.</p>
+                <p className="dropdown-footnote">This account currently has access to one organization workspace.</p>
               </div>}
             </div>
             <nav className="breadcrumbs" aria-label="Breadcrumb">
@@ -1872,28 +1624,30 @@ export default function NenoApp({
             <div className="notice-wrapper" ref={noticeMenuRef}><button className="icon-button notification-button" aria-label="Notifications" aria-expanded={noticeOpen} onClick={() => setNoticeOpen((open) => !open)}><Bell size={18} />{unreadCount > 0 && <i />}</button>{noticeOpen && <div className="notice-popover"><div className="notice-popover-head"><strong>Notifications</strong><button onClick={markAllRead}>Mark all read</button></div>{notices.slice(0, 3).map((notice) => <button className="notice-popover-row" key={notice.id} onClick={() => { navigate("Notifications"); setNoticeOpen(false); }}><span className={`notice-mini-icon ${notice.kind}`}><Bell size={14} /></span><span><strong>{notice.title}</strong><small>{notice.time}</small></span>{notice.unread && <i />}</button>)}<button className="notice-view-all" onClick={() => { navigate("Notifications"); setNoticeOpen(false); }}>View all notifications <ArrowRight size={13} /></button></div>}</div>
             <span className="topbar-divider" />
             <div className="account-menu-wrap" ref={accountMenuRef}>
-              <button className="topbar-user" aria-label="Open account menu" aria-haspopup="menu" aria-expanded={accountMenuOpen} onClick={() => setAccountMenuOpen((current) => !current)}><span className="avatar topbar-avatar">JM</span><ChevronDown size={14} /></button>
+              <button className="topbar-user" aria-label="Open account menu" aria-haspopup="menu" aria-expanded={accountMenuOpen} onClick={() => setAccountMenuOpen((current) => !current)}><span className="avatar topbar-avatar">{initialFor(user.fullName)}</span><ChevronDown size={14} /></button>
               {accountMenuOpen && <div className="header-dropdown account-dropdown" role="menu" aria-label="Account menu">
-                <div className="account-summary"><span className="avatar user-avatar">JM</span><span><strong>James Mwangi</strong><small>james@nenocourier.com</small></span></div>
-                <label className="account-role-control"><span>Preview role</span><select aria-label="Preview account role" value={activeRole} onChange={(event) => setActiveRole(event.target.value)}>{availableRoles.map((role) => <option key={role}>{role}</option>)}</select></label>
-                {activeRole === "Rider" && <button className="dropdown-action" role="menuitem" onClick={() => { setAccountMenuOpen(false); router.push("/rider-mobile-portal"); }}><Truck size={16} /> Open rider workspace <ArrowRight size={14} /></button>}
-                {["Corporate Customer", "Individual Customer"].includes(activeRole) && <button className="dropdown-action" role="menuitem" onClick={() => { setAccountMenuOpen(false); router.push("/customer-portal"); }}><Package size={16} /> Open customer portal <ArrowRight size={14} /></button>}
+                <div className="account-summary"><span className="avatar user-avatar">{initialFor(user.fullName)}</span><span><strong>{user.fullName}</strong><small>{user.email}</small></span></div>
+                <div className="account-role-control"><span>Workspace role</span><strong>{activeRole}</strong></div>
+                {activeRole === "Rider" && <button className="dropdown-action" role="menuitem" onClick={() => { setAccountMenuOpen(false); router.push(`/${user.tenantSlug}/rider-mobile-portal`); }}><Truck size={16} /> Open rider workspace <ArrowRight size={14} /></button>}
+                {["Corporate Customer", "Individual Customer"].includes(activeRole) && <button className="dropdown-action" role="menuitem" onClick={() => { setAccountMenuOpen(false); router.push(`/${user.tenantSlug}/customer-portal`); }}><Package size={16} /> Open customer portal <ArrowRight size={14} /></button>}
                 <div className="dropdown-divider" />
+                {isSuperAdmin && <button className="dropdown-action" role="menuitem" onClick={() => { setAccountMenuOpen(false); router.push("/platform-admin"); }}><ShieldCheck size={16} /> Platform administration <ArrowRight size={14} /></button>}
                 <button className="dropdown-action" role="menuitem" onClick={() => { setAccountMenuOpen(false); navigate("Roles & Permissions"); }}><ShieldCheck size={16} /> Access & permissions <ArrowRight size={14} /></button>
                 <button className="dropdown-action" role="menuitem" onClick={() => { setAccountMenuOpen(false); navigate("Settings"); }}><Settings size={16} /> Workspace settings <ArrowRight size={14} /></button>
-                <p className="dropdown-footnote">Sign-in and account management are not connected in this demo.</p>
+                <form action={logoutAction}><button className="dropdown-action account-signout" role="menuitem" type="submit"><LogOut size={16} /> Sign out</button></form>
+                <p className="dropdown-footnote">Your sign-in is secured. Operational records are stored in the tenant database.</p>
               </div>}
             </div>
           </div>
         </header>
         <div className={`page-content ${activePage === "Track shipment" || activePage === "Public Shipment Tracking" ? "tracking-page-content" : ""}`}>
-          {!moduleByTitle.has(activePage) && activePage !== "Roles & Permissions" && <DemoBanner>Sample workspace · all operational records are illustrative and stored in this browser</DemoBanner>}
+          {!moduleByTitle.has(activePage) && activePage !== "Roles & Permissions" && <DemoBanner>{`Connected to the ${user.tenantName} tenant database`}</DemoBanner>}
           {renderPage()}
-          <footer className="app-footer"><span>© {new Date().getFullYear()} Neno Courier</span><span><i /> Demo mode · local browser data</span><button onClick={() => navigate("System Monitoring")}>Demo build</button></footer>
+          <footer className="app-footer"><span>© {new Date().getFullYear()} {user.tenantName}</span><span><i /> Tenant workspace · Kenya</span><button onClick={() => navigate("System Monitoring")}>System monitoring</button></footer>
         </div>
       </main>
       {modal === "shipment" && <ShipmentCreateModal stations={stations} onClose={() => setModal(null)} onSubmit={addShipment} />}
-      {modal === "cashflow" && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><section className="modal-card" role="dialog" aria-modal="true" aria-labelledby="cashflow-entry-title"><div className="modal-heading"><div><span className="eyebrow">FINANCE · KES</span><h2 id="cashflow-entry-title">Record {cashflowType.toLowerCase()}</h2><p>Save a local demo entry for income and expense reporting.</p></div><button className="icon-button" aria-label="Close form" onClick={() => setModal(null)}><X size={19} /></button></div><form onSubmit={addCashflowEntry}><div className="form-grid"><label>Category<select name="category" required defaultValue={(cashflowType === "Income" ? incomeCategories : expenseCategories)[0]}>{(cashflowType === "Income" ? incomeCategories : expenseCategories).map((category) => <option key={category}>{category}</option>)}</select></label><label>Amount (KES)<input name="amount" type="number" min="0.01" step="0.01" required placeholder="e.g. 1,250" /></label><label>Date<input name="date" type="date" defaultValue={new Date().toISOString().slice(0, 10)} required /></label><label>Station<select name="station" defaultValue="Network-wide" required><option>Network-wide</option>{stations.map((station) => <option key={station.name}>{station.name}</option>)}</select></label><label>Reference<input name="reference" placeholder="Optional receipt or source reference" /></label><label className="full-field">Description<input name="description" required placeholder="Short explanation for this entry" /></label></div><div className="modal-info"><CircleDollarSign size={16} /><span>Local browser record only. This does not connect to a bank, M-Pesa, payroll or accounting ledger.</span></div><div className="modal-actions"><button type="button" className="button button-outline" onClick={() => setModal(null)}>Cancel</button><button type="submit" className="button button-primary"><Plus size={16} /> Save {cashflowType.toLowerCase()}</button></div></form></section></div>}
+      {modal === "cashflow" && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><section className="modal-card" role="dialog" aria-modal="true" aria-labelledby="cashflow-entry-title"><div className="modal-heading"><div><span className="eyebrow">FINANCE · KES</span><h2 id="cashflow-entry-title">Record {cashflowType.toLowerCase()}</h2><p>Save an income or expense entry to the tenant ledger.</p></div><button className="icon-button" aria-label="Close form" onClick={() => setModal(null)}><X size={19} /></button></div><form onSubmit={addCashflowEntry}><div className="form-grid"><label>Category<select name="category" required defaultValue={(cashflowType === "Income" ? incomeCategories : expenseCategories)[0]}>{(cashflowType === "Income" ? incomeCategories : expenseCategories).map((category) => <option key={category}>{category}</option>)}</select></label><label>Amount (KES)<input name="amount" type="number" min="0.01" step="0.01" required placeholder="e.g. 1,250" /></label><label>Date<input name="date" type="date" defaultValue={new Date().toISOString().slice(0, 10)} required /></label><label>Station<select name="station" defaultValue="Network-wide" required><option>Network-wide</option>{stations.map((station) => <option key={station.name}>{station.name}</option>)}</select></label><label>Reference<input name="reference" placeholder="Optional receipt or source reference" /></label><label className="full-field">Description<input name="description" required placeholder="Short explanation for this entry" /></label></div><div className="modal-info"><CircleDollarSign size={16} /><span>This financial entry is audit-recorded, but does not connect to bank or M-Pesa settlement.</span></div><div className="modal-actions"><button type="button" className="button button-outline" onClick={() => setModal(null)}>Cancel</button><button type="submit" className="button button-primary"><Plus size={16} /> Save {cashflowType.toLowerCase()}</button></div></form></section></div>}
       {modal === "station" && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><section className="modal-card shipment-modal" role="dialog" aria-modal="true" aria-labelledby="create-station-title"><div className="modal-heading"><div><span className="eyebrow">NETWORK MANAGEMENT</span><h2 id="create-station-title">Add pickup station</h2><p>Set up station identity, contacts, operating hours and till reference.</p></div><button className="icon-button" aria-label="Close" onClick={() => setModal(null)}><X size={19} /></button></div><form onSubmit={addStation}><div className="form-grid"><label>Station code<input name="stationCode" required placeholder="e.g. NBO-01" /></label><label>Station name<input name="stationName" required placeholder="e.g. Nairobi" /></label><label>Physical address<input name="stationLocation" required placeholder="Town, neighbourhood, Kenya" /></label><label>County<input name="stationCounty" required placeholder="e.g. Nairobi County" /></label><label>Station manager<input name="stationManager" required placeholder="Full name" /></label><label>Parcel capacity<input name="stationCapacity" type="number" min="1" required placeholder="e.g. 60" /></label><label>Contact phone<input name="stationPhone" type="tel" required placeholder="+254 ..." /></label><label>Contact email<input name="stationEmail" type="email" placeholder="station@nenocourier.com" /></label><label>Operating hours<input name="operatingHours" required placeholder="e.g. Mon–Sat 8:00–20:00" /></label><label>M-Pesa Till reference<input name="mpesaTill" placeholder="Till identifier; not a credential" /></label></div><div className="modal-info"><Warehouse size={16} /><span>Bank credentials and payment secrets must only be configured in a secured backend.</span></div><div className="modal-actions"><button type="button" className="button button-outline" onClick={() => setModal(null)}>Cancel</button><button type="submit" className="button button-primary"><Plus size={16} /> Add station</button></div></form></section></div>}
       {toast && <div className="toast-message"><span><Check size={15} /></span>{toast}<button aria-label="Dismiss message" onClick={() => setToast("")}><X size={15} /></button></div>}
     </div>

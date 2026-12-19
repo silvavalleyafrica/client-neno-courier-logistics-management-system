@@ -50,7 +50,7 @@ function PageHeader({ module, children }: { module: ModuleEntry; children?: Reac
       <div>
         <p className="eyebrow">{module.groupTitle} / {module.title}</p>
         <h1>{module.title}</h1>
-        <p className="page-intro">Operational records update the shared shipment workspace in this browser demo.</p>
+        <p className="page-intro">Operational records and shipment events are stored in your organization&apos;s dedicated tenant database.</p>
       </div>
       {children}
     </div>
@@ -119,7 +119,7 @@ function DataTable({ shipments, onTransition, canWrite, mode }: {
         const name = String(form.get("recipientName")).trim();
         const code = String(form.get("collectionCode")).trim();
         if (!name || !code) return;
-        onTransition(shipment.id, "Delivered", `Collected by ${name}; collection confirmation recorded in the demo.`, shipment.station);
+        onTransition(shipment.id, "Delivered", `Station handover recorded for ${name}.`, shipment.station);
         setNote(`${shipment.id} collection recorded.`);
       }}>
         <input aria-label={`Recipient name for ${shipment.id}`} name="recipientName" placeholder="Recipient name" required />
@@ -143,7 +143,7 @@ function DataTable({ shipments, onTransition, canWrite, mode }: {
   return (
     <section className="panel full-table-panel">
       <div className="panel-heading workflow-panel-heading">
-        <div><h2>{title}</h2><p>{filtered.length} linked shipment(s) · persistent local demo records</p></div>
+        <div><h2>{title}</h2><p>{filtered.length} linked shipment(s) · tenant database</p></div>
         {note && <span role="status" className="workflow-success">{note}</span>}
       </div>
       <div className="table-toolbar">
@@ -198,7 +198,7 @@ function ParcelProcessing({ module, shipments, canWrite, onTransition, onNotify 
       <PageHeader module={module} />
       <div className="workflow-layout">
         <section className="panel workflow-card">
-          <div className="panel-heading"><div><h2><ScanLine size={17} /> Scan and verify parcel</h2><p>Enter a known waybill; no camera or barcode device is connected.</p></div><span className="demo-badge">DEMO SCAN</span></div>
+          <div className="panel-heading"><div><h2><ScanLine size={17} /> Verify parcel</h2><p>Look up a shipment by its assigned waybill.</p></div><span className="demo-badge">WAYBILL LOOKUP</span></div>
           <form className="workflow-form" onSubmit={scan}>
             <label>Waybill number<input required value={waybill} onChange={(event) => setWaybill(event.target.value)} placeholder="NNC-2026-08421" /></label>
             <div className="workflow-two-col">
@@ -254,6 +254,7 @@ function DispatchWorkspace({ module, shipments, stations, manifests, canWrite, o
       shipmentIds: selectedIds,
       vehicle: String(values.get("vehicle")).trim(),
       driver: String(values.get("driver")).trim(),
+      driverPhone: String(values.get("driverPhone")).trim(),
       route: String(values.get("route")).trim(),
       departureAt: String(values.get("departureAt")),
       expectedArrival: String(values.get("expectedArrival")),
@@ -280,6 +281,7 @@ function DispatchWorkspace({ module, shipments, stations, manifests, canWrite, o
               <label>Receiving station<select name="destination" required value={destinationFilter} onChange={(event) => { setDestinationFilter(event.target.value); setSelectedIds([]); }}><option value="">Select station</option>{stations.filter((station) => station.status !== "Closed").map((station) => <option key={station.name}>{station.name}</option>)}</select></label>
               <label>Vehicle / registration<input name="vehicle" list="kenya-vehicle-registrations" required placeholder="Select or enter a registration" /><datalist id="kenya-vehicle-registrations">{allVehicleRegistrations.map((registration) => <option key={registration} value={registration} />)}</datalist></label>
               <label>Driver<input name="driver" required placeholder="Assigned driver" /></label>
+              <label>Driver phone<input name="driverPhone" type="tel" placeholder="+254 7XX XXX XXX" /></label>
               <label>Route<input name="route" required placeholder="Nairobi → Mombasa" /></label>
               <label>Departure time<input name="departureAt" type="datetime-local" defaultValue={currentTime()} required /></label>
               <label>Expected arrival<input name="expectedArrival" type="datetime-local" required /></label>
@@ -326,6 +328,7 @@ function DeliveriesWorkspace({ module, shipments, deliveries, canWrite, onCreate
       id: `DLV-${waybill}-${deliveries.length + 1}`,
       waybill,
       rider,
+      riderPhone: String(values.get("riderPhone")).trim(),
       route: `${shipment.station} → ${shipment.deliveryAddress || shipment.to}`,
       instructions: String(values.get("instructions")).trim(),
       scheduledAt: String(values.get("scheduledAt")),
@@ -346,6 +349,7 @@ function DeliveriesWorkspace({ module, shipments, deliveries, canWrite, onCreate
           <form className="workflow-form" onSubmit={assign}>
             <label>Eligible shipment<select name="waybill" required defaultValue=""><option value="" disabled>Select shipment</option>{eligible.map((shipment) => <option key={shipment.id} value={shipment.id}>{shipment.id} · {shipment.recipient} · {shipment.status}</option>)}</select></label>
             <label>Rider / delivery agent<input name="rider" required placeholder="Rider name or staff reference" /></label>
+            <label>Rider phone<input name="riderPhone" type="tel" placeholder="+254 7XX XXX XXX" /></label>
             <label>Scheduled delivery<input name="scheduledAt" type="datetime-local" defaultValue={currentTime()} required /></label>
             <label>Delivery instructions<textarea name="instructions" rows={3} placeholder="Safe handover instructions" /></label>
             {error && <p className="form-error" role="alert">{error}</p>}
@@ -360,8 +364,8 @@ function DeliveriesWorkspace({ module, shipments, deliveries, canWrite, onCreate
               <div className="manifest-head"><div><span className="eyebrow">{assignment.id}</span><h3>{assignment.waybill}</h3><p>{shipment?.recipient ?? "Shipment record not found"} · Rider {assignment.rider}</p></div><span className={`status-badge ${assignment.status.toLowerCase().replaceAll(" ", "-")}`}>{assignment.status}</span></div>
               <div className="manifest-info"><div><span>Route</span><strong>{assignment.route}</strong></div><div><span>Scheduled</span><strong>{assignment.scheduledAt}</strong></div><div><span>Attempts</span><strong>{assignment.attemptCount}</strong></div></div>
               {assignment.instructions && <p className="workflow-note">{assignment.instructions}</p>}
-              {assignment.status === "Assigned" && canWrite && <button className="button button-outline button-small" onClick={() => onDeliveryAction(assignment.id, "Out for delivery", "", "")}>Start delivery run</button>}
-              {["Assigned", "Out for delivery"].includes(assignment.status) && canWrite && <form className="delivery-outcome-form" onSubmit={(event) => {
+              {["Assigned", "Delivery attempted"].includes(assignment.status) && canWrite && <button className="button button-outline button-small" onClick={() => onDeliveryAction(assignment.id, "Out for delivery", "", "")}>{assignment.status === "Delivery attempted" ? "Retry delivery" : "Start delivery run"}</button>}
+              {["Assigned", "Out for delivery", "Delivery attempted"].includes(assignment.status) && canWrite && <form className="delivery-outcome-form" onSubmit={(event) => {
                 event.preventDefault();
                 const values = new FormData(event.currentTarget);
                 const status = String(values.get("outcome")) as DeliveryStatus;
@@ -379,7 +383,7 @@ function DeliveriesWorkspace({ module, shipments, deliveries, canWrite, onCreate
           </div>
         </section>
       </div>
-      <p className="workflow-note"><ShieldCheck size={14} /> Recipient name and notes are demonstration records, not verified signature or photo proof. Secure file storage and rider authentication require a backend.</p>
+      <p className="workflow-note"><ShieldCheck size={14} /> Record the handover recipient and delivery notes. Photo or signature proof requires a configured secure file-storage provider.</p>
     </>
   );
 }

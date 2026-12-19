@@ -74,7 +74,7 @@ function StatusTag({ status }: { status: string }) {
   return <span className={`status-badge ${className}`}><i className="status-dot" />{status}</span>;
 }
 
-export function DemoBanner({ children = "Illustrative demo workspace · saved only in this browser" }: { children?: string }) {
+export function DemoBanner({ children = "Connected to your organization tenant database" }: { children?: string }) {
   return <div className="demo-banner"><ShieldCheck size={15} /><span>{children}</span><span className="demo-badge">DEMO</span></div>;
 }
 
@@ -163,7 +163,7 @@ export default function ModuleWorkspace({
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(href), 1000);
-    onNotify("CSV export downloaded. Sample records are labeled as demo data.");
+    onNotify("CSV export downloaded from the tenant database.");
   }
 
   function bulkStatus(status: string) {
@@ -210,17 +210,17 @@ export default function ModuleWorkspace({
     };
     if (editingRecord) {
       onUpdate(saved);
-      onNotify(`${module.title} record updated in this browser.`);
+      onNotify(`${module.title} record update saved.`);
     } else {
       onCreate(saved);
-      onNotify(`${module.title} record created in this browser.`);
+      onNotify(`${module.title} record created.`);
     }
     setFormOpen(false);
     setEditingRecord(null);
   }
 
   function requestDelete(record: ModuleRecord) {
-    if (!window.confirm(`Permanently remove "${record.name}" from this local demo workspace?`)) return;
+    if (!window.confirm(`Permanently remove "${record.name}" from this workspace?`)) return;
     onDelete(record.id);
     setDetailRecord(null);
     onNotify("Record removed from this browser.");
@@ -279,7 +279,7 @@ export default function ModuleWorkspace({
       <DemoBanner>
         {isIntegration
           ? "Integration setup only · no external services connected"
-          : "Illustrative demo records · stored only in this browser"}
+          : "Operational records stored in the tenant database"}
       </DemoBanner>
 
       {isIntegration && <IntegrationReadiness module={module} onNotify={onNotify} />}
@@ -304,7 +304,7 @@ export default function ModuleWorkspace({
               caption="Sample figures only"
               href="#records"
             />
-            <StatCard icon={Check} tone="green" tag="This session" label="Recently updated" value={moduleRecords.filter((item) => item.updatedAt !== "Demo data").length} caption="Updated in this browser" href="#records" />
+            <StatCard icon={Check} tone="green" tag="Workspace" label="Recently updated" value={moduleRecords.filter((item) => item.updatedAt !== "Demo data").length} caption="Database records" href="#records" />
           </>
         )}
       </section>

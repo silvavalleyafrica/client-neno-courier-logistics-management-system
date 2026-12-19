@@ -38,6 +38,7 @@ export function formatKenyanTime(value = new Date()) {
 }
 
 export type KenyaStation = {
+  id?: string;
   code?: string;
   name: string;
   location: string;

@@ -1,0 +1,206 @@
+import { getCurrentUser, type AuthenticatedUser } from "./auth";
+import { getTenantDatabase } from "./database";
+import type { Pool, PoolClient } from "pg";
+
+export type TenantPermission =
+  | "workspace:read"
+  | "shipments:write"
+  | "stations:write"
+  | "manifests:write"
+  | "deliveries:write"
+  | "finance:read"
+  | "finance:write"
+  | "notifications:write"
+  | "modules:write";
+
+export type TenantApiContext = {
+  user: AuthenticatedUser;
+  database: ReturnType<typeof getTenantDatabase>;
+};
+
+export class TenantApiError extends Error {
+  constructor(message: string, public readonly status = 400) {
+    super(message);
+    this.name = "TenantApiError";
+  }
+}
+
+const elevatedRoles = new Set(["tenant_owner", "admin"]);
+const rolePermissions: Record<string, Set<TenantPermission>> = {
+  manager: new Set<TenantPermission>([
+    "workspace:read",
+    "shipments:write",
+    "stations:write",
+    "manifests:write",
+    "deliveries:write",
+    "finance:read",
+    "finance:write",
+    "notifications:write",
+    "modules:write",
+  ]),
+  operations: new Set<TenantPermission>([
+    "workspace:read",
+    "shipments:write",
+    "stations:write",
+    "manifests:write",
+    "deliveries:write",
+    "notifications:write",
+    "modules:write",
+  ]),
+  finance: new Set<TenantPermission>([
+    "workspace:read",
+    "finance:read",
+    "finance:write",
+    "modules:write",
+  ]),
+  station_agent: new Set<TenantPermission>([
+    "workspace:read",
+    "shipments:write",
+    "stations:write",
+    "notifications:write",
+  ]),
+  rider: new Set<TenantPermission>([
+    "workspace:read",
+    "deliveries:write",
+    "notifications:write",
+  ]),
+  viewer: new Set<TenantPermission>(["workspace:read", "finance:read"]),
+};
+
+export function hasTenantPermission(
+  user: AuthenticatedUser,
+  permission: TenantPermission,
+) {
+  if (user.systemRole === "super_admin" || elevatedRoles.has(user.tenantRole)) {
+    return true;
+  }
+  return rolePermissions[user.tenantRole]?.has(permission) ?? false;
+}
+
+export function apiJson(data: unknown, status = 200) {
+  return Response.json(data, {
+    status,
+    headers: { "Cache-Control": "no-store" },
+  });
+}
+
+export async function requireTenantApiContext(
+  request: Request,
+  permission: TenantPermission,
+): Promise<TenantApiContext | Response> {
+  const user = await getCurrentUser();
+  if (!user) return apiJson({ error: "Authentication required." }, 401);
+  if (user.tenantStatus !== "active" || user.membershipStatus !== "active") {
+    return apiJson({ error: "This tenant workspace is not active." }, 403);
+  }
+
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    const origin = request.headers.get("origin");
+    if (origin) {
+      const requestOrigin = new URL(request.url);
+      const host = request.headers.get("host");
+      const protocol = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+      if (host) requestOrigin.host = host;
+      if (protocol === "http" || protocol === "https") {
+        requestOrigin.protocol = `${protocol}:`;
+      }
+
+      let providedOrigin: URL;
+      try {
+        providedOrigin = new URL(origin);
+      } catch {
+        return apiJson({ error: "Cross-origin requests are not allowed." }, 403);
+      }
+      if (providedOrigin.origin !== requestOrigin.origin) {
+        return apiJson({ error: "Cross-origin requests are not allowed." }, 403);
+      }
+    }
+  }
+
+  if (!hasTenantPermission(user, permission)) {
+    return apiJson({ error: "You do not have permission to perform this action." }, 403);
+  }
+
+  return {
+    user,
+    database: getTenantDatabase(user.tenantSlug),
+  };
+}
+
+export async function readJsonBody(request: Request, maximumBytes = 1_000_000) {
+  const contentLength = Number(request.headers.get("content-length") ?? 0);
+  if (contentLength > maximumBytes) {
+    return { error: apiJson({ error: "Request body is too large." }, 413) } as const;
+  }
+
+  try {
+    const value: unknown = await request.json();
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return { error: apiJson({ error: "A JSON object is required." }, 400) } as const;
+    }
+    return { value: value as Record<string, unknown> } as const;
+  } catch {
+    return { error: apiJson({ error: "The request body must contain valid JSON." }, 400) } as const;
+  }
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export async function withTenantTransaction<T>(
+  database: Pool,
+  operation: (client: PoolClient) => Promise<T>,
+) {
+  const client = await database.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await operation(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export function requiredText(
+  value: unknown,
+  label: string,
+  maximumLength = 500,
+) {
+  if (typeof value !== "string") {
+    throw new TenantApiError(`${label} is required.`);
+  }
+  const result = value.trim();
+  if (!result || result.length > maximumLength) {
+    throw new TenantApiError(`${label} must contain 1 to ${maximumLength} characters.`);
+  }
+  return result;
+}
+
+export function optionalText(value: unknown, maximumLength = 2000) {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string" || value.trim().length > maximumLength) {
+    throw new TenantApiError(`Text fields cannot exceed ${maximumLength} characters.`);
+  }
+  return value.trim() || null;
+}
+
+export function positiveAmount(value: unknown, label: string, allowZero = false) {
+  const amount = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(amount) || (allowZero ? amount < 0 : amount <= 0)) {
+    throw new TenantApiError(`${label} must be a valid ${allowZero ? "non-negative" : "positive"} amount.`);
+  }
+  return Math.round(amount * 100) / 100;
+}
+
+export function handleApiError(error: unknown) {
+  if (error instanceof TenantApiError) {
+    return apiJson({ error: error.message }, error.status);
+  }
+  console.error("Tenant API request failed.", error instanceof Error ? error.name : "Unknown error");
+  return apiJson({ error: "The request could not be completed." }, 500);
+}

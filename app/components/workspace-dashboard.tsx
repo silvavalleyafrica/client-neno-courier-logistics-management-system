@@ -8,6 +8,18 @@ type Props = {
   records: ModuleRecord[];
 };
 
+function WorkspaceStat({ label, value, detail, attention = false }: { label: string; value: string | number; detail: string; attention?: boolean }) {
+  return (
+    <article className={attention ? "needs-attention" : ""}>
+      <a className="workspace-stat-link" href="#records">
+        <span>{label}</span>
+        <strong>{value}</strong>
+        <small>{detail}</small>
+      </a>
+    </article>
+  );
+}
+
 function StatusSummary({ records }: { records: ModuleRecord[] }) {
   const statuses = Array.from(new Set(records.map((record) => record.status)));
 
@@ -90,10 +102,10 @@ export default function WorkspaceDashboard({ module, records }: Props) {
       <section className="workspace-dashboard inventory-dashboard">
         <div className="workspace-inventory-intro"><span className="workspace-feature-icon"><Warehouse size={20} /></span><div><small>STOCK & ASSET CONTROL</small><h2>{module.title}</h2><p>Review stock and asset records and identify items that need follow-up.</p></div></div>
         <div className="workspace-stat-row">
-          <article><span>Records in view</span><strong>{records.length}</strong><small>Current workspace</small></article>
-          <article><span>Active / available</span><strong>{activeCount}</strong><small>Based on record status</small></article>
-          <article className={attentionCount ? "needs-attention" : ""}><span>Needs attention</span><strong>{attentionCount}</strong><small>Review or reorder statuses</small></article>
-          <article><span>Recorded value</span><strong>{formatKenyanCurrency(totalValue)}</strong><small>Where a value is recorded</small></article>
+          <WorkspaceStat label="Records in view" value={records.length} detail="Current workspace" />
+          <WorkspaceStat label="Active / available" value={activeCount} detail="Based on record status" />
+          <WorkspaceStat label="Needs attention" value={attentionCount} detail="Review or reorder statuses" attention={attentionCount > 0} />
+          <WorkspaceStat label="Recorded value" value={formatKenyanCurrency(totalValue)} detail="Where a value is recorded" />
         </div>
         <article className="workspace-insight-card"><div className="workspace-panel-heading"><span><strong>Stock and asset states</strong><small>Status distribution from this workspace</small></span><Package size={18} /></div><StatusSummary records={records} /></article>
       </section>
@@ -111,10 +123,10 @@ export default function WorkspaceDashboard({ module, records }: Props) {
           <div className="workspace-hero-number"><strong>{records.length}</strong><span>Listed vehicles</span></div>
         </article>
         <div className="workspace-stat-row">
-          <article><span>General fleet</span><strong>{generalFleet.length}</strong><small>Vehicle registrations</small></article>
-          <article><span>Mombasa-bound buses</span><strong>{mombasaBound.length}</strong><small>Vehicle registrations</small></article>
-          <article><span>Active records</span><strong>{activeCount}</strong><small>Registry status</small></article>
-          <article><span>Data source</span><strong>Local</strong><small>Illustrative register</small></article>
+          <WorkspaceStat label="General fleet" value={generalFleet.length} detail="Vehicle registrations" />
+          <WorkspaceStat label="Mombasa-bound buses" value={mombasaBound.length} detail="Vehicle registrations" />
+          <WorkspaceStat label="Active records" value={activeCount} detail="Registry status" />
+          <WorkspaceStat label="Data source" value="Local" detail="Illustrative register" />
         </div>
         <article className="workspace-insight-card workspace-insight-wide">
           <div className="workspace-panel-heading"><span><strong>Vehicle registrations</strong><small>Fleet allocation from the provided Kenyan vehicle list</small></span><Truck size={18} /></div>
@@ -154,10 +166,10 @@ export default function WorkspaceDashboard({ module, records }: Props) {
       <section className="workspace-dashboard people-dashboard">
         <div className="workspace-inventory-intro"><span className="workspace-feature-icon"><Users size={20} /></span><div><small>PEOPLE OPERATIONS</small><h2>{module.title}</h2><p>Review workforce records, ownership, and workflow status.</p></div></div>
         <div className="workspace-stat-row">
-          <article><span>People records</span><strong>{records.length}</strong><small>Current workspace only</small></article>
-          <article><span>Active / completed</span><strong>{activeCount}</strong><small>Based on record status</small></article>
-          <article className={attentionCount ? "needs-attention" : ""}><span>Awaiting action</span><strong>{attentionCount}</strong><small>Pending and review statuses</small></article>
-          <article><span>Locations represented</span><strong>{new Set(records.map((record) => record.location).filter(Boolean)).size}</strong><small>In this record set</small></article>
+          <WorkspaceStat label="People records" value={records.length} detail="Current workspace only" />
+          <WorkspaceStat label="Active / completed" value={activeCount} detail="Based on record status" />
+          <WorkspaceStat label="Awaiting action" value={attentionCount} detail="Pending and review statuses" attention={attentionCount > 0} />
+          <WorkspaceStat label="Locations represented" value={new Set(records.map((record) => record.location).filter(Boolean)).size} detail="In this record set" />
         </div>
         <article className="workspace-insight-card"><div className="workspace-panel-heading"><span><strong>People workflow</strong><small>{module.title} records and responsible teams</small></span><Users size={18} /></div><RecordList records={records} /></article>
       </section>
@@ -215,10 +227,10 @@ export default function WorkspaceDashboard({ module, records }: Props) {
       <section className="workspace-dashboard admin-dashboard">
         <article className="workspace-admin-callout"><span className="workspace-feature-icon"><ShieldCheck size={20} /></span><div><small>ADMINISTRATION & SECURITY</small><h2>{module.title}</h2><p>Policy and access previews are local only. Production access controls must be enforced by an authenticated server.</p></div><span className="workspace-demo-pill">DEMO POLICY</span></article>
         <div className="workspace-stat-row">
-          <article><span>Records in view</span><strong>{records.length}</strong><small>Current local dataset</small></article>
-          <article><span>Active / enabled</span><strong>{activeCount}</strong><small>Based on record status</small></article>
-          <article className={attentionCount ? "needs-attention" : ""}><span>Needs review</span><strong>{attentionCount}</strong><small>Based on record status</small></article>
-          <article><span>Workspace owner</span><strong>Neno</strong><small>Local preview only</small></article>
+          <WorkspaceStat label="Records in view" value={records.length} detail="Current local dataset" />
+          <WorkspaceStat label="Active / enabled" value={activeCount} detail="Based on record status" />
+          <WorkspaceStat label="Needs review" value={attentionCount} detail="Based on record status" attention={attentionCount > 0} />
+          <WorkspaceStat label="Workspace owner" value="Neno" detail="Local preview only" />
         </div>
         <article className="workspace-insight-card"><div className="workspace-panel-heading"><span><strong>Policy activity</strong><small>Current local administration records</small></span><ShieldCheck size={18} /></div><RecordList records={records} /></article>
       </section>

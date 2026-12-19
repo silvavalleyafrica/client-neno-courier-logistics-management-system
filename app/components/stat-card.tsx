@@ -1,4 +1,4 @@
-import type { LucideIcon } from "lucide-react";
+import { ArrowRight, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 type StatCardProps = {
@@ -9,6 +9,7 @@ type StatCardProps = {
   value: ReactNode;
   unit?: string;
   caption: string;
+  href: string;
   valueClassName?: string;
 };
 
@@ -20,10 +21,11 @@ export default function StatCard({
   value,
   unit,
   caption,
+  href,
   valueClassName = "",
 }: StatCardProps) {
   return (
-    <article className="metric-card">
+    <a className="metric-card metric-card-link" href={href} aria-label={`${label}. View details`}>
       <div className="metric-top">
         <span className={`icon-badge ${tone}`}><Icon size={18} /></span>
         <span className="trend neutral">{tag}</span>
@@ -33,7 +35,7 @@ export default function StatCard({
         {value}
         {unit && <span className="metric-unit">{unit}</span>}
       </div>
-      <div className="metric-bottom"><span>{caption}</span></div>
-    </article>
+      <div className="metric-bottom"><span>{caption}</span><span className="metric-detail-link">Details <ArrowRight size={13} /></span></div>
+    </a>
   );
 }

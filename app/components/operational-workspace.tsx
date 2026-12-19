@@ -2,7 +2,10 @@
 
 import { FormEvent, useMemo, useState } from "react";
 import {
+  ArrowUpDown,
   Check,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
   Package,
   Plus,
@@ -63,12 +66,19 @@ function DataTable({ shipments, onTransition, canWrite, mode }: {
   const [query, setQuery] = useState("");
   const [station, setStation] = useState("All stations");
   const [note, setNote] = useState("");
+  const [sortKey, setSortKey] = useState<"id" | "recipient" | "from" | "station" | "status" | "date">("date");
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const filtered = useMemo(() => shipments.filter((shipment) => {
     const text = `${shipment.id} ${shipment.sender} ${shipment.recipient} ${shipment.from} ${shipment.to} ${shipment.station}`.toLowerCase();
     const searchMatches = text.includes(query.toLowerCase().trim());
     const stationMatches = station === "All stations" || shipment.station === station;
     return searchMatches && stationMatches;
-  }), [shipments, query, station]);
+  }).sort((a, b) => a[sortKey].localeCompare(b[sortKey], undefined, { numeric: true, sensitivity: "base" }) * (sortDirection === "asc" ? 1 : -1)), [shipments, query, station, sortKey, sortDirection]);
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const visiblePage = Math.min(currentPage, pageCount);
+  const pageRows = filtered.slice((visiblePage - 1) * pageSize, visiblePage * pageSize);
   const title = {
     incoming: "Inbound parcels",
     outgoing: "Outbound parcels",
@@ -77,6 +87,17 @@ function DataTable({ shipments, onTransition, canWrite, mode }: {
     returns: "Return queue",
     transfers: "Eligible station transfers",
   }[mode];
+
+  function sortHeading(label: string, key: typeof sortKey) {
+    return <button className="sort-heading" onClick={() => {
+      if (sortKey === key) setSortDirection((value) => value === "asc" ? "desc" : "asc");
+      else {
+        setSortKey(key);
+        setSortDirection("asc");
+      }
+      setCurrentPage(1);
+    }}>{label}<ArrowUpDown size={12} /></button>;
+  }
 
   function actionFor(shipment: Shipment) {
     if (mode === "incoming") {
@@ -126,22 +147,26 @@ function DataTable({ shipments, onTransition, canWrite, mode }: {
         {note && <span role="status" className="workflow-success">{note}</span>}
       </div>
       <div className="table-toolbar">
-        <label className="search-field module-search"><Package size={15} /><input aria-label={`Search ${title}`} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search waybill, person or station" /></label>
-        <label className="select-button filter-select">Station
-          <select aria-label="Filter by station" value={station} onChange={(event) => setStation(event.target.value)}>
+        <label className="search-field module-search"><Package size={15} /><input aria-label={`Search ${title}`} value={query} onChange={(event) => { setQuery(event.target.value); setCurrentPage(1); }} placeholder="Search waybill, person or station" /></label>
+        <div className="toolbar-actions">
+          <label className="select-button filter-select">Station
+          <select aria-label="Filter by station" value={station} onChange={(event) => { setStation(event.target.value); setCurrentPage(1); }}>
             <option>All stations</option>{Array.from(new Set(shipments.map((item) => item.station))).filter(Boolean).map((name) => <option key={name}>{name}</option>)}
           </select>
-        </label>
+          </label>
+          <label className="select-button page-size-select"><span>Rows</span><select aria-label="Rows per page" value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setCurrentPage(1); }}><option value={10}>10</option><option value={25}>25</option><option value={50}>50</option></select></label>
+        </div>
       </div>
       <div className="table-scroll">
         <table className="shipment-table">
-          <thead><tr><th>Waybill</th><th>Sender → Recipient</th><th>Route</th><th>Station</th><th>Status</th><th>Last updated</th><th>Action</th></tr></thead>
-          <tbody>{filtered.map((shipment) => <tr key={shipment.id}>
-            <td><strong>{shipment.id}</strong></td><td>{shipment.sender} → {shipment.recipient}</td><td>{shipment.from} → {shipment.to}</td><td>{shipment.station}</td><td><span className={`status-badge ${shipment.status.toLowerCase().replaceAll(" ", "-")}`}>{shipment.status}</span></td><td>{shipment.date}</td><td>{actionFor(shipment)}</td>
+          <thead><tr><th>#</th><th>{sortHeading("Waybill", "id")}</th><th>{sortHeading("Sender → Recipient", "recipient")}</th><th>{sortHeading("Route", "from")}</th><th>{sortHeading("Station", "station")}</th><th>{sortHeading("Status", "status")}</th><th>{sortHeading("Last updated", "date")}</th><th>Action</th></tr></thead>
+          <tbody>{pageRows.map((shipment, index) => <tr key={shipment.id}>
+            <td>{(visiblePage - 1) * pageSize + index + 1}</td><td><strong>{shipment.id}</strong></td><td>{shipment.sender} → {shipment.recipient}</td><td>{shipment.from} → {shipment.to}</td><td>{shipment.station}</td><td><span className={`status-badge ${shipment.status.toLowerCase().replaceAll(" ", "-")}`}>{shipment.status}</span></td><td>{shipment.date}</td><td>{actionFor(shipment)}</td>
           </tr>)}
-          {filtered.length === 0 && <tr><td className="empty-row" colSpan={7}>No matching shipment records.</td></tr>}</tbody>
+          {pageRows.length === 0 && <tr><td className="empty-row" colSpan={8}>No matching shipment records.</td></tr>}</tbody>
         </table>
       </div>
+      <div className="table-pagination"><span>Showing <strong>{filtered.length ? (visiblePage - 1) * pageSize + 1 : 0}–{Math.min(visiblePage * pageSize, filtered.length)}</strong> of <strong>{filtered.length}</strong> shipments</span><div><button className="pagination-button" disabled={visiblePage === 1} onClick={() => setCurrentPage(visiblePage - 1)}><ChevronLeft size={14} /> Previous</button><span className="page-count">{visiblePage} / {pageCount}</span><button className="pagination-button" disabled={visiblePage === pageCount} onClick={() => setCurrentPage(visiblePage + 1)}>Next <ChevronRight size={14} /></button></div></div>
     </section>
   );
 }

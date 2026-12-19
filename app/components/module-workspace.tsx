@@ -53,8 +53,6 @@ type Props = {
   onShipmentStatus: (waybill: string, status: "Delivered" | "Delayed" | "At pickup station") => void;
 };
 
-const pageSize = 8;
-
 function toCsv(records: ModuleRecord[]) {
   const rows = [
     ["Reference", "Name", "Status", "Owner", "Location", "Amount", "Notes"],
@@ -95,8 +93,10 @@ export default function ModuleWorkspace({
 }: Props) {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("All statuses");
+  const [sortKey, setSortKey] = useState<"name" | "owner" | "location" | "status" | "amount" | "debit" | "credit" | "updatedAt">("name");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
   const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(8);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [detailRecord, setDetailRecord] = useState<ModuleRecord | null>(null);
   const [editingRecord, setEditingRecord] = useState<ModuleRecord | null>(null);
@@ -123,16 +123,35 @@ export default function ModuleWorkspace({
         const matchesStatus = statusFilter === "All statuses" || record.status === statusFilter;
         return matchesQuery && matchesStatus;
       })
-      .sort((a, b) => a.name.localeCompare(b.name) * (sortDirection === "asc" ? 1 : -1));
-  }, [moduleRecords, query, statusFilter, sortDirection]);
+      .sort((a, b) => {
+        const aValue = sortKey === "amount" ? a.amount : sortKey === "debit" || sortKey === "credit" ? Number(a.fields[sortKey]) || 0 : a[sortKey];
+        const bValue = sortKey === "amount" ? b.amount : sortKey === "debit" || sortKey === "credit" ? Number(b.fields[sortKey]) || 0 : b[sortKey];
+        const comparison = typeof aValue === "number" && typeof bValue === "number"
+          ? aValue - bValue
+          : String(aValue).localeCompare(String(bValue), undefined, { numeric: true, sensitivity: "base" });
+        return comparison * (sortDirection === "asc" ? 1 : -1);
+      });
+  }, [moduleRecords, query, statusFilter, sortKey, sortDirection]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const pageRecords = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const visiblePage = Math.min(currentPage, pageCount);
+  const pageRecords = filtered.slice((visiblePage - 1) * pageSize, visiblePage * pageSize);
   const selectedAll = pageRecords.length > 0 && pageRecords.every((record) => selectedIds.includes(record.id));
   const statuses = Array.from(new Set(moduleRecords.map((record) => record.status)));
   const isJournal = module.title === "Journal Entries";
   const isIntegration = module.groupKey === "integrations";
   const isCustomerPortal = module.title === "Customer Portal";
   const isRiderPortal = module.title === "Rider Mobile Portal";
+
+  function sortHeading(label: string, key: typeof sortKey) {
+    return <button className="sort-heading" onClick={() => {
+      if (sortKey === key) setSortDirection((value) => value === "asc" ? "desc" : "asc");
+      else {
+        setSortKey(key);
+        setSortDirection("asc");
+      }
+      setCurrentPage(1);
+    }}>{label}<ArrowUpDown size={12} /></button>;
+  }
 
   function exportRows() {
     const blob = new Blob([toCsv(filtered)], { type: "text/csv;charset=utf-8" });
@@ -267,12 +286,12 @@ export default function ModuleWorkspace({
       <WorkspaceDashboard module={module} records={moduleRecords} />
 
       <section className="metrics-grid module-metrics">
-        <StatCard icon={FileText} tag="Workspace records" label="Records in this view" value={moduleRecords.length} caption="Local workspace entries" />
-        <StatCard icon={ShieldCheck} tone="orange" tag="Status" label="Needs attention" value={attentionCount} caption="Based on displayed statuses" valueClassName={attentionCount ? "orange-number" : ""} />
+        <StatCard icon={FileText} tag="Workspace records" label="Records in this view" value={moduleRecords.length} caption="Local workspace entries" href="#records" />
+        <StatCard icon={ShieldCheck} tone="orange" tag="Status" label="Needs attention" value={attentionCount} caption="Based on displayed statuses" href="#records" valueClassName={attentionCount ? "orange-number" : ""} />
         {isJournal ? (
           <>
-            <StatCard icon={ArrowDown} tone="blue" tag="Demo ledger" label="Sample debits" value={balances.debit.toLocaleString("en-KE")} unit="KES" caption="Illustrative ledger total" />
-            <StatCard icon={ArrowUpDown} tone={balances.debit === balances.credit ? "green" : "orange"} tag="Demo ledger" label="Sample credits" value={balances.credit.toLocaleString("en-KE")} unit="KES" caption={balances.debit === balances.credit ? "Balanced totals" : "Unbalanced — review required"} />
+            <StatCard icon={ArrowDown} tone="blue" tag="Demo ledger" label="Sample debits" value={balances.debit.toLocaleString("en-KE")} unit="KES" caption="Illustrative ledger total" href="#records" />
+            <StatCard icon={ArrowUpDown} tone={balances.debit === balances.credit ? "green" : "orange"} tag="Demo ledger" label="Sample credits" value={balances.credit.toLocaleString("en-KE")} unit="KES" caption={balances.debit === balances.credit ? "Balanced totals" : "Unbalanced — review required"} href="#records" />
           </>
         ) : (
           <>
@@ -283,19 +302,21 @@ export default function ModuleWorkspace({
               label={module.groupKey === "finance-accounting" || module.groupKey === "sales-billing" ? "Displayed value" : "Active / in progress"}
               value={module.groupKey === "finance-accounting" || module.groupKey === "sales-billing" ? formatKenyanCurrency(financialRecords.reduce((sum, item) => sum + item.amount, 0)) : moduleRecords.filter((item) => /active|in progress|transit|stock/i.test(item.status)).length}
               caption="Sample figures only"
+              href="#records"
             />
-            <StatCard icon={Check} tone="green" tag="This session" label="Recently updated" value={moduleRecords.filter((item) => item.updatedAt !== "Demo data").length} caption="Updated in this browser" />
+            <StatCard icon={Check} tone="green" tag="This session" label="Recently updated" value={moduleRecords.filter((item) => item.updatedAt !== "Demo data").length} caption="Updated in this browser" href="#records" />
           </>
         )}
       </section>
 
       {isJournal && <JournalGuidance debit={balances.debit} credit={balances.credit} />}
 
-      <section className="panel full-table-panel module-record-panel">
+      <section className="panel full-table-panel module-record-panel" id="records">
         <div className="table-toolbar">
           <div className="search-field module-search"><Search size={16} /><input aria-label={`Search ${module.title}`} placeholder={`Search ${module.title.toLowerCase()}...`} value={query} onChange={(event) => { setQuery(event.target.value); setCurrentPage(1); }} /></div>
           <div className="toolbar-actions">
             <label className="select-button filter-select"><Filter size={14} /><select aria-label="Filter by status" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setCurrentPage(1); }}><option>All statuses</option>{statuses.map((status) => <option key={status}>{status}</option>)}</select></label>
+            <label className="select-button page-size-select"><span>Rows</span><select aria-label="Rows per page" value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setCurrentPage(1); }}><option value={8}>8</option><option value={15}>15</option><option value={25}>25</option></select></label>
             <button className="button button-outline button-small" onClick={exportRows}><Download size={14} /> Export CSV</button>
           </div>
         </div>
@@ -306,16 +327,17 @@ export default function ModuleWorkspace({
             <thead>
               <tr>
                 <th><input type="checkbox" aria-label="Select all rows on this page" checked={selectedAll} onChange={() => setSelectedIds(selectedAll ? selectedIds.filter((id) => !pageRecords.some((row) => row.id === id)) : Array.from(new Set([...selectedIds, ...pageRecords.map((row) => row.id)])))} /></th>
-                <th><button className="sort-heading" onClick={() => setSortDirection((value) => value === "asc" ? "desc" : "asc")}>Record / reference <ArrowUpDown size={12} /></button></th>
-                <th>Owner</th><th>Station / location</th>
-                {isJournal && <><th>Debit</th><th>Credit</th></>}
-                <th>Status</th>{!isJournal && <th>Value</th>}<th>Updated</th><th />
+                <th>#</th><th>{sortHeading("Record / reference", "name")}</th>
+                <th>{sortHeading("Owner", "owner")}</th><th>{sortHeading("Station / location", "location")}</th>
+                {isJournal && <><th>{sortHeading("Debit", "debit")}</th><th>{sortHeading("Credit", "credit")}</th></>}
+                <th>{sortHeading("Status", "status")}</th>{!isJournal && <th>{sortHeading("Value", "amount")}</th>}<th>{sortHeading("Updated", "updatedAt")}</th><th />
               </tr>
             </thead>
             <tbody>
-              {pageRecords.map((record) => (
+              {pageRecords.map((record, index) => (
                 <tr key={record.id}>
                   <td><input type="checkbox" aria-label={`Select ${record.name}`} checked={selectedIds.includes(record.id)} onChange={() => setSelectedIds((value) => value.includes(record.id) ? value.filter((id) => id !== record.id) : [...value, record.id])} /></td>
+                  <td>{(visiblePage - 1) * pageSize + index + 1}</td>
                   <td><button className="waybill-link module-record-link" onClick={() => setDetailRecord(record)}>{record.name}</button><span className="cell-caption">{record.reference}</span></td>
                   <td className="strong-cell">{record.owner}</td><td>{record.location || "—"}</td>
                   {isJournal && <><td>{record.fields.debit ? formatKenyanCurrency(Number(record.fields.debit)) : "—"}</td><td>{record.fields.credit ? formatKenyanCurrency(Number(record.fields.credit)) : "—"}</td></>}
@@ -325,11 +347,11 @@ export default function ModuleWorkspace({
                   <td><button className="icon-button table-more" aria-label={`View ${record.name}`} onClick={() => setDetailRecord(record)}><Eye size={16} /></button></td>
                 </tr>
               ))}
-              {pageRecords.length === 0 && <tr><td className="empty-row" colSpan={isJournal ? 9 : 8}><Package size={18} /><span>No records match these filters.</span>{canWrite && <button className="text-button" onClick={() => { setEditingRecord(null); setFormOpen(true); }}>Create the first record <ArrowRight size={13} /></button>}</td></tr>}
+              {pageRecords.length === 0 && <tr><td className="empty-row" colSpan={isJournal ? 10 : 9}><Package size={18} /><span>No records match these filters.</span>{canWrite && <button className="text-button" onClick={() => { setEditingRecord(null); setFormOpen(true); }}>Create the first record <ArrowRight size={13} /></button>}</td></tr>}
             </tbody>
           </table>
         </div>
-        <div className="table-pagination"><span>Showing <strong>{filtered.length ? (currentPage - 1) * pageSize + 1 : 0}–{Math.min(currentPage * pageSize, filtered.length)}</strong> of <strong>{filtered.length}</strong> records</span><div><button className="pagination-button" disabled={currentPage === 1} onClick={() => setCurrentPage((page) => page - 1)}><ChevronLeft size={14} /> Previous</button><span className="page-count">{currentPage} / {pageCount}</span><button className="pagination-button" disabled={currentPage === pageCount} onClick={() => setCurrentPage((page) => page + 1)}>Next <ChevronRight size={14} /></button></div></div>
+        <div className="table-pagination"><span>Showing <strong>{filtered.length ? (visiblePage - 1) * pageSize + 1 : 0}–{Math.min(visiblePage * pageSize, filtered.length)}</strong> of <strong>{filtered.length}</strong> records</span><div><button className="pagination-button" disabled={visiblePage === 1} onClick={() => setCurrentPage(visiblePage - 1)}><ChevronLeft size={14} /> Previous</button><span className="page-count">{visiblePage} / {pageCount}</span><button className="pagination-button" disabled={visiblePage === pageCount} onClick={() => setCurrentPage(visiblePage + 1)}>Next <ChevronRight size={14} /></button></div></div>
       </section>
 
       {detailRecord && <RecordDetail record={detailRecord} module={module} canWrite={canWrite} onClose={() => setDetailRecord(null)} onEdit={() => { setEditingRecord(detailRecord); setFormError(""); setFormOpen(true); setDetailRecord(null); }} onDelete={() => requestDelete(detailRecord)} onUpdate={(status) => { const updatedAt = formatKenyanDateTime(); onUpdate({ ...detailRecord, status, updatedAt }); setDetailRecord({ ...detailRecord, status, updatedAt }); onNotify(`Record marked ${status.toLowerCase()}.`); }} />}

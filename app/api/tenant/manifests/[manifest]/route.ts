@@ -8,6 +8,7 @@ import {
   withTenantTransaction,
 } from "@/app/lib/tenant-api";
 import { enqueueShipmentNotice } from "@/app/lib/tenant-notifications";
+import { processTenantEmailNotifications } from "@/app/lib/notification-delivery";
 
 export async function PATCH(
   request: Request,
@@ -31,8 +32,11 @@ export async function PATCH(
         id: string;
         status: string;
         destination: string;
+        destination_station_id: string;
+        vehicle_registration: string | null;
       }>(
-        `SELECT m.id, m.status, station.name AS destination
+        `SELECT m.id, m.status, station.name AS destination, m.destination_station_id,
+                m.vehicle_registration
          FROM manifests m
          JOIN stations station ON station.id = m.destination_station_id
          WHERE m.manifest_number = $1
@@ -42,9 +46,67 @@ export async function PATCH(
       const manifest = result.rows[0];
       if (!manifest) throw new TenantApiError("Manifest was not found.", 404);
 
+      if (apiContext.user.tenantRole === "driver") {
+        if (action !== "arrive") {
+          throw new TenantApiError("Drivers can only confirm arrival for their assigned trips.", 403);
+        }
+        const assignedDriver = await client.query<{ assigned: boolean }>(
+          `SELECT EXISTS (
+             SELECT 1
+             FROM vehicles vehicle
+             JOIN module_records employee ON employee.id = vehicle.driver_employee_id
+             WHERE vehicle.registration = $1
+               AND employee.module_key = 'employees'
+               AND LOWER(employee.status) = 'active'
+               AND employee.fields->>'jobTitle' ILIKE '%driver%'
+               AND LOWER(employee.fields->>'email') = LOWER($2)
+           ) AS assigned`,
+          [manifest.vehicle_registration, apiContext.user.email],
+        );
+        if (!assignedDriver.rows[0]?.assigned) {
+          throw new TenantApiError("This trip is not assigned to your driver account.", 403);
+        }
+      }
+
+      if (apiContext.user.tenantRole === "station_agent") {
+        if (action === "dispatch") {
+          const origins = await client.query<{ total: number; assigned: number }>(
+            `SELECT
+               COUNT(*)::INTEGER AS total,
+               COUNT(*) FILTER (WHERE shipment.origin_station_id = $2)::INTEGER AS assigned
+             FROM manifest_shipments link
+             JOIN shipments shipment ON shipment.id = link.shipment_id
+             WHERE link.manifest_id = $1`,
+            [manifest.id, apiContext.stationAssignment?.id],
+          );
+          if (!origins.rows[0]?.total || origins.rows[0].total !== origins.rows[0].assigned) {
+            throw new TenantApiError("Only the origin station can dispatch its manifest shipments.", 403);
+          }
+        } else if (manifest.destination_station_id !== apiContext.stationAssignment?.id) {
+          throw new TenantApiError("Only the manifest destination station can confirm arrival or close it.", 403);
+        }
+      }
+
       if (action === "dispatch") {
         if (manifest.status !== "Draft") {
           throw new TenantApiError("Only a draft manifest can be dispatched.", 409);
+        }
+        const vehicle = await client.query(
+          `UPDATE vehicles
+           SET status = 'busy', updated_at = NOW()
+           WHERE registration = $1
+             AND status = 'active'
+             AND NOT EXISTS (
+               SELECT 1
+               FROM manifests active_manifest
+               WHERE active_manifest.vehicle_registration = vehicles.registration
+                 AND active_manifest.status IN ('Draft', 'Dispatched')
+                 AND active_manifest.id <> $2
+             )`,
+          [manifest.vehicle_registration, manifest.id],
+        );
+        if (vehicle.rowCount !== 1) {
+          throw new TenantApiError("The assigned vehicle is no longer available for dispatch.", 409);
         }
         await client.query(
           `UPDATE manifests SET status = 'Dispatched', updated_at = NOW() WHERE id = $1`,
@@ -118,11 +180,32 @@ export async function PATCH(
           `UPDATE manifests SET status = 'Closed', updated_at = NOW() WHERE id = $1`,
           [manifest.id],
         );
+        if (manifest.vehicle_registration) {
+          await client.query(
+            `UPDATE vehicles
+             SET status = 'active', updated_at = NOW()
+             WHERE registration = $1
+               AND status = 'busy'
+               AND NOT EXISTS (
+                 SELECT 1
+                 FROM manifests active_manifest
+                 WHERE active_manifest.vehicle_registration = vehicles.registration
+                   AND active_manifest.status IN ('Draft', 'Dispatched')
+               )`,
+            [manifest.vehicle_registration],
+          );
+        }
       }
 
       return { id: manifestNumber, status: action };
     });
-    return apiJson(updated);
+    try {
+      const emailNotifications = await processTenantEmailNotifications(apiContext.database);
+      return apiJson({ ...updated, emailNotifications });
+    } catch (error) {
+      console.error("Cargo360 manifest notification dispatch failed after the manifest update committed:", error);
+      return apiJson({ ...updated, emailNotifications: { sent: 0, queued: true, reason: "dispatch_error" } });
+    }
   } catch (error) {
     return handleApiError(error);
   }

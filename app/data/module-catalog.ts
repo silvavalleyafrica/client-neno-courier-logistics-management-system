@@ -24,13 +24,11 @@ export const moduleGroups: ModuleGroup[] = [
     title: "Courier Operations",
     items: [
       "Shipments & Consignments",
-      "Parcel Processing",
       "Dispatch & Manifests",
+      "Receivable",
+      "Collection",
       "Inter-Station Transfers",
       "Deliveries",
-      "Pickup & Collection",
-      "Routes & Trips",
-      "Exceptions & Claims",
       "Returns Management",
       "Public Shipment Tracking",
     ],
@@ -42,16 +40,18 @@ export const moduleGroups: ModuleGroup[] = [
     standalone: true,
   },
   {
+    key: "driver-workspace",
+    title: "Driver Workspace",
+    items: ["Driver Portal"],
+  },
+  {
     key: "station-management",
     title: "Station Management",
     items: [
       "All Stations",
       "Station Overview",
       "Station Staff",
-      "Incoming Shipments",
-      "Outgoing Shipments",
       "Station Cashbook",
-      "Station Collections",
       "Station Expenses",
       "Station Inventory",
       "Station Reconciliation",
@@ -324,6 +324,7 @@ export const defaultRolePermissions: Record<string, string[]> = {
     "reports-analytics",
     "documents-workflows",
   ],
+  "Operations Officer": ["workspace", "courier-operations", "station-management"],
   "Finance Manager": [
     "workspace",
     "sales-billing",
@@ -332,6 +333,7 @@ export const defaultRolePermissions: Record<string, string[]> = {
     "reports-analytics",
     "documents-workflows",
   ],
+  "Finance Officer": ["workspace", "sales-billing", "finance-accounting", "procurement", "reports-analytics"],
   Accountant: [
     "sales-billing",
     "finance-accounting",
@@ -348,7 +350,7 @@ export const defaultRolePermissions: Record<string, string[]> = {
   "Station Supervisor": ["courier-operations", "station-management", "inventory-assets"],
   "Station Clerk": ["courier-operations", "station-management"],
   "Fleet Manager": ["courier-operations", "fleet-transport", "reports-analytics"],
-  Driver: ["courier-operations"],
+  Driver: ["driver-workspace"],
   Rider: ["rider-portal"],
   "HR Manager": ["human-resources", "payroll", "documents-workflows"],
   "HR Officer": ["human-resources", "payroll"],
@@ -357,6 +359,7 @@ export const defaultRolePermissions: Record<string, string[]> = {
   "Customer Support": ["courier-operations", "customers-crm", "customer-portal"],
   "Corporate Customer": ["customer-portal"],
   "Individual Customer": ["customer-portal"],
+  Auditor: ["workspace", "finance-accounting", "reports-analytics"],
 };
 
 export const availableRoles = Object.keys(defaultRolePermissions);
@@ -365,13 +368,15 @@ export const defaultRoleWritePermissions: Record<string, string[]> = {
   "Super Administrator": moduleGroups.map((group) => group.key),
   "Managing Director": moduleGroups.map((group) => group.key),
   "Operations Manager": ["courier-operations", "station-management", "customers-crm", "fleet-transport", "documents-workflows"],
+  "Operations Officer": ["courier-operations", "station-management"],
   "Finance Manager": ["sales-billing", "finance-accounting", "procurement", "documents-workflows"],
+  "Finance Officer": ["sales-billing", "finance-accounting"],
   Accountant: ["sales-billing", "finance-accounting"],
   "Station Manager": ["courier-operations", "station-management", "customers-crm", "inventory-assets"],
   "Station Supervisor": ["courier-operations", "station-management", "inventory-assets"],
   "Station Clerk": ["courier-operations", "station-management"],
   "Fleet Manager": ["courier-operations", "fleet-transport"],
-  Driver: ["courier-operations"],
+  Driver: [],
   Rider: ["rider-portal"],
   "HR Manager": ["human-resources", "payroll", "documents-workflows"],
   "HR Officer": ["human-resources", "payroll"],
@@ -380,4 +385,5 @@ export const defaultRoleWritePermissions: Record<string, string[]> = {
   "Customer Support": ["courier-operations", "customers-crm"],
   "Corporate Customer": [],
   "Individual Customer": [],
+  Auditor: [],
 };

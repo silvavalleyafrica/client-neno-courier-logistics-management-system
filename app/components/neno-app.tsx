@@ -19,13 +19,13 @@ import {
   Download,
   Eye,
   FileText,
-  Filter,
   LogOut,
   MapPin,
   Menu,
   MoreHorizontal,
   Package,
   Plus,
+  Printer,
   Search,
   Settings,
   ShieldCheck,
@@ -35,11 +35,13 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { ChangeEvent, CSSProperties, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, CSSProperties, FormEvent, MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { getCountries, parsePhoneNumberFromString } from "libphonenumber-js";
 import { logoutAction } from "../actions/auth";
 import type { AuthenticatedUser } from "../lib/auth";
-import ModuleWorkspace, { DemoBanner } from "./module-workspace";
+import ModuleWorkspace from "./module-workspace";
 import OperationalWorkspace from "./operational-workspace";
 import {
   defaultRolePermissions,
@@ -52,7 +54,10 @@ import {
 } from "../data/module-catalog";
 import { ModuleRecord } from "../data/module-records";
 import { parseCsv } from "../data/csv";
-import ShipmentCreateModal from "./shipment-create-modal";
+import ShipmentCreateModal, { SearchableSelect } from "./shipment-create-modal";
+import ShipmentLabelModal, { type ShipmentLabelDetails } from "./shipment-label-modal";
+import DataTable, { type DataTableTab } from "./data-table";
+import { TenantSupportTickets } from "./tenant-support-tickets";
 import StatCard from "./stat-card";
 import {
   CashflowEntry,
@@ -65,8 +70,11 @@ import {
 } from "../data/kenya";
 import {
   DeliveryAssignment,
+  DispatchVehicle,
   DispatchManifest,
   Shipment,
+  StationBulkAction,
+  StationBulkItem,
   ShipmentStatus,
   shipmentStatuses,
 } from "../data/operations";
@@ -81,6 +89,11 @@ type Notice = {
   unread: boolean;
   kind: "arrival" | "delay" | "delivery" | "general";
 };
+
+function formatPhoneForShipmentLabel(phone: string, countryCode: string) {
+  const country = getCountries().find((code) => code === countryCode) ?? "KE";
+  return parsePhoneNumberFromString(phone, country)?.formatInternational() ?? phone.trim();
+}
 
 type SidebarPreferenceCache = {
   sidebarWidth: number;
@@ -100,6 +113,7 @@ const legacyRouteKeys: Record<string, string> = {
   Analytics: "business-intelligence",
   Notifications: "notifications",
   Settings: "settings",
+  "Support tickets": "support-tickets",
 };
 
 const navigationGroupLabels: Record<string, string> = {
@@ -120,6 +134,8 @@ const navigationGroupLabels: Record<string, string> = {
 const navigationItemLabels: Record<string, string> = {
   "Shipments & Consignments": "Shipments",
   "Dispatch & Manifests": "Dispatch",
+  Receivable: "Receivable",
+  Collection: "Collection",
   "Inter-Station Transfers": "Transfers",
   "Pickup & Collection": "Collections",
   "Exceptions & Claims": "Exceptions",
@@ -184,7 +200,41 @@ type WorkspaceData = {
   cashflowEntries: CashflowEntry[];
   manifests: DispatchManifest[];
   deliveries: DeliveryAssignment[];
+  currentStation: { id: string; name: string } | null;
+  stationAssignmentError: string | null;
+  vehicles: DispatchVehicle[];
 };
+
+type TenantTeamData = {
+  members: Array<{
+    id: string;
+    full_name: string;
+    email: string;
+    role: string;
+    status: string;
+    created_at: string;
+    station_id: string | null;
+    station_name: string | null;
+  }>;
+  invitations: Array<{
+    id: string;
+    email: string;
+    full_name: string;
+    tenant_role: string;
+    expires_at: string;
+    created_at: string;
+  }>;
+};
+
+const tenantTeamRoles = [
+  ["admin", "Administrator"],
+  ["manager", "Manager"],
+  ["operations", "Operations"],
+  ["finance", "Finance"],
+  ["station_agent", "Station agent"],
+  ["rider", "Rider"],
+  ["viewer", "Read only"],
+] as const;
 
 async function tenantApi<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
@@ -256,6 +306,10 @@ export default function NenoApp({
   const [activeModuleKey, setActiveModuleKey] = useState(initialModuleKey ?? moduleByTitle.get(initialPage)?.key ?? "");
   const [shipments, setShipments] = useState<Shipment[]>([]);
   const [stations, setStations] = useState<Station[]>([]);
+  const [currentStation, setCurrentStation] = useState<WorkspaceData["currentStation"]>(null);
+  const [stationAssignmentError, setStationAssignmentError] = useState<string | null>(null);
+  const [vehicles, setVehicles] = useState<DispatchVehicle[]>([]);
+  const [workspaceLoaded, setWorkspaceLoaded] = useState(false);
   const [notices, setNotices] = useState<Notice[]>([]);
   const [moduleRecords, setModuleRecords] = useState<ModuleRecord[]>([]);
   const [cashflowEntries, setCashflowEntries] = useState<CashflowEntry[]>([]);
@@ -271,11 +325,10 @@ export default function NenoApp({
       finance: "Finance Officer",
       station_agent: "Station Manager",
       rider: "Rider",
+      driver: "Driver",
       viewer: "Auditor",
     }[user.tenantRole] ?? "Operations Officer");
   const isSuperAdmin = user.systemRole === "super_admin";
-  const [rolePermissions, setRolePermissions] = useState(defaultRolePermissions);
-  const [roleWritePermissions, setRoleWritePermissions] = useState(defaultRoleWritePermissions);
   const [expandedGroup, setExpandedGroup] = useState(() => initialGroupKey ?? moduleByKey.get(initialModuleKey ?? "")?.groupKey ?? moduleByTitle.get(initialPage)?.groupKey ?? "workspace");
   const [sidebarWidth, setSidebarWidth] = useState(() => sidebarPreferenceCache?.sidebarWidth ?? 280);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => sidebarPreferenceCache?.sidebarCollapsed ?? false);
@@ -286,10 +339,21 @@ export default function NenoApp({
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<"General" | "Team & access" | "Notifications" | "Security">("General");
+  const [teamData, setTeamData] = useState<TenantTeamData>({ members: [], invitations: [] });
+  const [teamLoading, setTeamLoading] = useState(false);
+  const [teamSaving, setTeamSaving] = useState(false);
+  const [emailDispatching, setEmailDispatching] = useState(false);
+  const [emailDispatchMessage, setEmailDispatchMessage] = useState("");
+  const [teamError, setTeamError] = useState("");
+  const [teamNotice, setTeamNotice] = useState("");
+  const [inviteName, setInviteName] = useState("");
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState<(typeof tenantTeamRoles)[number][0]>("operations");
   const [search, setSearch] = useState("");
   const [globalSearchQuery, setGlobalSearchQuery] = useState("");
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState("All status");
+  const [shipmentCategoryFilter, setShipmentCategoryFilter] = useState("all");
   const [shipmentSortKey, setShipmentSortKey] = useState<"id" | "recipient" | "route" | "service" | "status" | "date" | "amount">("date");
   const [shipmentSortDirection, setShipmentSortDirection] = useState<"asc" | "desc">("desc");
   const [shipmentPage, setShipmentPage] = useState(1);
@@ -307,8 +371,11 @@ export default function NenoApp({
   const [arrivalPage, setArrivalPage] = useState(1);
   const [arrivalPageSize, setArrivalPageSize] = useState(10);
   const [modal, setModal] = useState<"shipment" | "station" | "cashflow" | null>(null);
+  const [isShipmentSubmitting, setIsShipmentSubmitting] = useState(false);
+  const [shipmentLabel, setShipmentLabel] = useState<ShipmentLabelDetails | null>(null);
   const [cashflowType, setCashflowType] = useState<CashflowEntry["type"]>("Expense");
   const [selectedShipment, setSelectedShipment] = useState<Shipment | null>(null);
+  const [openShipmentActions, setOpenShipmentActions] = useState<{ waybill: string; top: number; left: number } | null>(null);
   const [trackingNumber, setTrackingNumber] = useState("");
   const [trackingResult, setTrackingResult] = useState<Shipment | null>(null);
   const [trackingError, setTrackingError] = useState("");
@@ -320,18 +387,129 @@ export default function NenoApp({
   const noticeMenuRef = useRef<HTMLDivElement>(null);
   const globalSearchRef = useRef<HTMLDivElement>(null);
   const globalSearchInputRef = useRef<HTMLInputElement>(null);
+  const shipmentActionsRef = useRef<HTMLDivElement>(null);
+  const shipmentSubmissionInFlight = useRef(false);
 
   const refreshWorkspace = useCallback(async () => {
     const data = await tenantApi<WorkspaceData>("/api/tenant/workspace");
     setShipments(data.shipments);
     setStations(data.stations);
+    setCurrentStation(data.currentStation);
+    setStationAssignmentError(data.stationAssignmentError);
+    setVehicles(data.vehicles);
     setNotices(data.notices);
     setModuleRecords(data.moduleRecords);
     setCashflowEntries(data.cashflowEntries);
     setManifests(data.manifests);
     setDeliveries(data.deliveries);
+    setWorkspaceLoaded(true);
     return data;
   }, []);
+
+  useEffect(() => {
+    if (!openShipmentActions) return;
+    function dismissShipmentActions() {
+      setOpenShipmentActions(null);
+    }
+    window.addEventListener("resize", dismissShipmentActions);
+    window.addEventListener("scroll", dismissShipmentActions, true);
+    return () => {
+      window.removeEventListener("resize", dismissShipmentActions);
+      window.removeEventListener("scroll", dismissShipmentActions, true);
+    };
+  }, [openShipmentActions]);
+
+  const refreshTeam = useCallback(async () => {
+    setTeamLoading(true);
+    setTeamError("");
+    try {
+      setTeamData(await tenantApi<TenantTeamData>("/api/tenant/team"));
+    } catch (error) {
+      setTeamError(error instanceof Error ? error.message : "Workspace team could not be loaded.");
+    } finally {
+      setTeamLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (settingsSection !== "Team & access") return;
+    const timer = window.setTimeout(() => { void refreshTeam(); }, 0);
+    return () => window.clearTimeout(timer);
+  }, [settingsSection, refreshTeam]);
+
+  async function inviteTeamMember(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setTeamSaving(true);
+    setTeamError("");
+    setTeamNotice("");
+    try {
+      const result = await tenantApi<{ message: string }>("/api/tenant/team", {
+        method: "POST",
+        body: JSON.stringify({ fullName: inviteName, email: inviteEmail, tenantRole: inviteRole }),
+      });
+      setTeamNotice(result.message);
+      setInviteName("");
+      setInviteEmail("");
+      await refreshTeam();
+    } catch (error) {
+      setTeamError(error instanceof Error ? error.message : "Invitation could not be sent.");
+    } finally {
+      setTeamSaving(false);
+    }
+  }
+
+  async function revokeTeamInvitation(invitationId: string) {
+    setTeamSaving(true);
+    setTeamError("");
+    setTeamNotice("");
+    try {
+      await tenantApi("/api/tenant/team", {
+        method: "DELETE",
+        body: JSON.stringify({ invitationId }),
+      });
+      setTeamNotice("Invitation revoked.");
+      await refreshTeam();
+    } catch (error) {
+      setTeamError(error instanceof Error ? error.message : "Invitation could not be revoked.");
+    } finally {
+      setTeamSaving(false);
+    }
+  }
+
+  async function assignStationMember(userId: string, stationId: string | null) {
+    setTeamSaving(true);
+    setTeamError("");
+    setTeamNotice("");
+    try {
+      const result = await tenantApi<{ stationName: string | null }>("/api/tenant/team", {
+        method: "PATCH",
+        body: JSON.stringify({ userId, stationId }),
+      });
+      setTeamNotice(result.stationName
+        ? `Station access assigned to ${result.stationName}.`
+        : "Station assignment removed.");
+      await refreshTeam();
+    } catch (error) {
+      setTeamError(error instanceof Error ? error.message : "Station assignment could not be saved.");
+    } finally {
+      setTeamSaving(false);
+    }
+  }
+
+  async function dispatchQueuedEmail() {
+    setEmailDispatching(true);
+    setEmailDispatchMessage("");
+    try {
+      const result = await tenantApi<{ sent: number }>("/api/tenant/notifications/dispatch", { method: "POST" });
+      setEmailDispatchMessage(result.sent
+        ? `Delivered ${result.sent} queued email ${result.sent === 1 ? "notification" : "notifications"}.`
+        : "No email notifications were ready to send.");
+    } catch (error) {
+      setEmailDispatchMessage(error instanceof Error ? error.message : "Queued email could not be dispatched.");
+    } finally {
+      setEmailDispatching(false);
+    }
+  }
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -407,6 +585,7 @@ export default function NenoApp({
       if (!accountMenuRef.current?.contains(event.target)) setAccountMenuOpen(false);
       if (!noticeMenuRef.current?.contains(event.target)) setNoticeOpen(false);
       if (!globalSearchRef.current?.contains(event.target)) setGlobalSearchOpen(false);
+      if (!shipmentActionsRef.current?.contains(event.target)) setOpenShipmentActions(null);
     }
     function handleHeaderKeyboard(event: KeyboardEvent) {
       if (event.key === "Escape") {
@@ -414,6 +593,7 @@ export default function NenoApp({
         setAccountMenuOpen(false);
         setNoticeOpen(false);
         setGlobalSearchOpen(false);
+        setOpenShipmentActions(null);
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -455,8 +635,13 @@ export default function NenoApp({
     const matchesStatus = statusFilter === "All status"
       || (statusFilter === "At pickup station" && isAwaitingCollection(shipment.status))
       || shipment.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  }), [shipments, search, statusFilter]);
+    const matchesCategory = shipmentCategoryFilter === "all"
+      || (shipmentCategoryFilter === "transit" && shipment.status === "In transit")
+      || (shipmentCategoryFilter === "pickup" && isAwaitingCollection(shipment.status))
+      || (shipmentCategoryFilter === "delivered" && shipment.status === "Delivered")
+      || (shipmentCategoryFilter === "exceptions" && ["Delayed", "Delivery attempted", "On hold", "Lost", "Damaged"].includes(shipment.status));
+    return matchesSearch && matchesStatus && matchesCategory;
+  }), [shipments, search, statusFilter, shipmentCategoryFilter]);
   const sortedShipments = useMemo(() => [...filteredShipments].sort((a, b) => {
     const valueFor = (shipment: Shipment) => {
       if (shipmentSortKey === "route") return `${shipment.from} ${shipment.to}`;
@@ -541,19 +726,23 @@ export default function NenoApp({
   const networkOccupancy = totalStationCapacity > 0
     ? Math.round(stationMetrics.reduce((sum, station) => sum + station.activeParcels, 0) / totalStationCapacity * 100)
     : 0;
-  const canWriteOperations = isSuperAdmin || (roleWritePermissions[activeRole] ?? []).includes("courier-operations");
-  const canWriteStations = isSuperAdmin || (roleWritePermissions[activeRole] ?? []).includes("station-management");
+  const isStationAgent = user.tenantRole === "station_agent";
+  const canWriteOperations = isSuperAdmin || (defaultRoleWritePermissions[activeRole] ?? []).includes("courier-operations");
+  const canWriteStations = isSuperAdmin || (!isStationAgent && (defaultRoleWritePermissions[activeRole] ?? []).includes("station-management"));
+  const canCreateShipment = canWriteOperations
+    && (!isStationAgent || (workspaceLoaded && currentStation !== null));
 
   const currentModule = activeModuleKey ? moduleByKey.get(activeModuleKey) : moduleByTitle.get(activePage);
 
   function navigate(page: string, groupKey?: string) {
     const entry = modules.find((module) => module.title === page && (!groupKey || module.groupKey === groupKey));
-    router.push(`/${user.tenantSlug}${entry ? `/${entry.key}` : routeForPage(page)}`);
+    router.push(`/${user.tenantPublicId}${entry ? `/${entry.key}` : routeForPage(page)}`);
     setActivePage(page);
     setActiveModuleKey(entry?.key ?? moduleByTitle.get(page)?.key ?? "");
     if (entry) setExpandedGroup(entry.groupKey);
     setMobileNavOpen(false);
     setSelectedShipment(null);
+    setOpenShipmentActions(null);
   }
 
   function openGlobalSearchResult(shipment: Shipment) {
@@ -588,9 +777,51 @@ export default function NenoApp({
     setSelectedShipment(null);
   }
 
-  async function updateShipmentStatus(id: string, nextStatus: ShipmentStatus, eventDetail?: string, eventLocation?: string) {
+  function openShipmentLabel(shipment: Shipment) {
+    const trackingUrl = new URL(
+      `/${encodeURIComponent(user.tenantPublicId)}/track/${encodeURIComponent(shipment.id)}`,
+      window.location.origin,
+    ).toString();
+    setShipmentLabel({
+      waybill: shipment.id,
+      trackingUrl,
+      tenantName: user.tenantName,
+      sender: shipment.sender,
+      senderPhone: formatPhoneForShipmentLabel(shipment.senderPhone ?? "", "KE"),
+      recipient: shipment.recipient,
+      recipientPhone: formatPhoneForShipmentLabel(shipment.recipientPhone ?? "", "KE"),
+      originStation: shipment.originStation || shipment.from,
+      destinationStation: shipment.destinationStation || shipment.to,
+      deliveryMethod: shipment.deliveryMethod ?? "Station pickup",
+      deliveryAddress: shipment.deliveryAddress ?? "",
+      category: shipment.category ?? "Parcel",
+      description: shipment.description ?? "",
+      quantity: shipment.quantity ?? 1,
+      weightKg: shipment.weightKg ?? 0,
+      createdAt: new Date().toISOString(),
+    });
+    setOpenShipmentActions(null);
+  }
+
+  function toggleShipmentActions(shipment: Shipment, event: MouseEvent<HTMLButtonElement>) {
+    if (openShipmentActions?.waybill === shipment.id) {
+      setOpenShipmentActions(null);
+      return;
+    }
+
+    const rect = event.currentTarget.getBoundingClientRect();
+    const menuWidth = 224;
+    const menuHeight = 144;
+    const top = rect.bottom + menuHeight + 8 > window.innerHeight
+      ? Math.max(8, rect.top - menuHeight - 6)
+      : rect.bottom + 6;
+    const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
+    setOpenShipmentActions({ waybill: shipment.id, top, left });
+  }
+
+  async function updateShipmentStatus(id: string, nextStatus: ShipmentStatus, eventDetail?: string, eventLocation?: string, destinationStation?: string) {
     const shipment = shipments.find((item) => item.id === id);
-    if (!shipment || shipment.status === nextStatus) return;
+    if (!shipment || (shipment.status === nextStatus && !destinationStation)) return;
     const detail = eventDetail ?? (nextStatus === "At pickup station" || nextStatus === "Awaiting collection"
       ? "Parcel received at the destination station and ready for recipient collection."
       : nextStatus === "Arrived at destination station"
@@ -607,19 +838,39 @@ export default function NenoApp({
           status: nextStatus,
           detail,
           location: eventLocation ?? shipment.station,
+          destinationStation,
         }),
       });
       const workspace = await refreshWorkspace();
       setSelectedShipment((current) => current?.id === id
         ? workspace.shipments.find((item) => item.id === id) ?? null
         : current);
-      setToast(`Shipment ${id} marked ${nextStatus.toLowerCase()}.`);
+      setToast(destinationStation
+        ? `Shipment ${id} rerouted to ${destinationStation}.`
+        : `Shipment ${id} marked ${nextStatus.toLowerCase()}.`);
     } catch (error) {
       setToast(error instanceof Error ? error.message : "Could not update shipment status.");
     }
   }
 
-  async function createManifest(manifest: DispatchManifest) {
+  async function updateStationShipments(action: StationBulkAction, items: StationBulkItem[]) {
+    try {
+      const result = await tenantApi<{ updated: number }>("/api/tenant/shipments/bulk", {
+        method: "POST",
+        body: JSON.stringify({ action, items }),
+      });
+      await refreshWorkspace();
+      setToast(action === "receive"
+        ? `${result.updated} shipment${result.updated === 1 ? "" : "s"} received at the destination station.`
+        : `${result.updated} collection${result.updated === 1 ? "" : "s"} recorded.`);
+      return true;
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not update the selected shipments.");
+      return false;
+    }
+  }
+
+  async function createManifest(manifest: Pick<DispatchManifest, "destination" | "shipmentIds" | "vehicle" | "route">) {
     try {
       const created = await tenantApi<{ id: string }>("/api/tenant/manifests", {
         method: "POST",
@@ -627,17 +878,15 @@ export default function NenoApp({
           shipmentIds: manifest.shipmentIds,
           destination: manifest.destination,
           vehicle: manifest.vehicle,
-          driver: manifest.driver,
-          driverPhone: manifest.driverPhone,
           route: manifest.route,
-          departureAt: manifest.departureAt,
-          expectedArrival: manifest.expectedArrival,
         }),
       });
       await refreshWorkspace();
-      setToast(`Draft manifest ${created.id} created.`);
+      setToast(`Manifest ${created.id} dispatched.`);
+      return true;
     } catch (error) {
       setToast(error instanceof Error ? error.message : "Could not create manifest.");
+      return false;
     }
   }
 
@@ -689,56 +938,92 @@ export default function NenoApp({
 
   async function addShipment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const text = (name: string) => String(form.get(name) ?? "").trim();
-    const number = (name: string, fallback = 0) => {
-      const value = text(name);
-      return value ? Number(value) : fallback;
-    };
+    if (shipmentSubmissionInFlight.current) return;
+    shipmentSubmissionInFlight.current = true;
+    setIsShipmentSubmitting(true);
+
     try {
+      const form = new FormData(event.currentTarget);
+      const text = (name: string) => String(form.get(name) ?? "").trim();
+      const number = (name: string, fallback = 0) => {
+        const value = text(name);
+        return value ? Number(value) : fallback;
+      };
+      const originStation = text("originStation");
+      const destinationStation = text("destinationStation");
+      const shipmentInput = {
+        sender: text("sender"),
+        recipient: text("recipient"),
+        from: originStation,
+        to: destinationStation,
+        originStation,
+        destinationStation,
+        service: text("service"),
+        category: text("category"),
+        description: text("description"),
+        quantity: number("quantity", 1),
+        weightKg: number("weightKg"),
+        dimensions: text("dimensions"),
+        declaredValue: number("declaredValue"),
+        deliveryMethod: text("deliveryMethod"),
+        expectedDeliveryDate: text("expectedDeliveryDate"),
+        shippingCharges: number("shippingCharges"),
+        paymentMethod: text("paymentMethod"),
+        paymentStatus: text("paymentStatus"),
+        internalNotes: text("internalNotes"),
+        senderPhone: text("senderPhone"),
+        senderPhoneCountry: text("senderPhoneCountry"),
+        senderEmail: text("senderEmail"),
+        senderAddress: text("senderAddress"),
+        recipientPhone: text("recipientPhone"),
+        recipientPhoneCountry: text("recipientPhoneCountry"),
+        recipientEmail: text("recipientEmail"),
+        deliveryAddress: text("deliveryAddress"),
+      };
       const created = await tenantApi<{ waybill: string }>("/api/tenant/shipments", {
         method: "POST",
-        body: JSON.stringify({
-          sender: text("sender"),
-          recipient: text("recipient"),
-          from: text("from"),
-          to: text("to"),
-          originStation: text("originStation"),
-          destinationStation: text("destinationStation"),
-          service: text("service"),
-          category: text("category"),
-          description: text("description"),
-          quantity: number("quantity", 1),
-          weightKg: number("weightKg"),
-          dimensions: text("dimensions"),
-          declaredValue: number("declaredValue"),
-          deliveryMethod: text("deliveryMethod"),
-          expectedDeliveryDate: text("expectedDeliveryDate"),
-          shippingCharges: number("shippingCharges"),
-          additionalCharges: number("additionalCharges"),
-          discount: number("discount"),
-          taxRate: number("taxRate"),
-          paymentMethod: text("paymentMethod"),
-          paymentStatus: text("paymentStatus"),
-          internalNotes: text("internalNotes"),
-          senderPhone: text("senderPhone"),
-          senderEmail: text("senderEmail"),
-          senderAddress: text("senderAddress"),
-          recipientPhone: text("recipientPhone"),
-          recipientEmail: text("recipientEmail"),
-          deliveryAddress: text("deliveryAddress"),
-        }),
+        body: JSON.stringify(shipmentInput),
       });
-      await refreshWorkspace();
+      const trackingUrl = new URL(
+        `/${encodeURIComponent(user.tenantPublicId)}/track/${encodeURIComponent(created.waybill)}`,
+        window.location.origin,
+      ).toString();
+      setShipmentLabel({
+        waybill: created.waybill,
+        trackingUrl,
+        tenantName: user.tenantName,
+        sender: shipmentInput.sender,
+        senderPhone: formatPhoneForShipmentLabel(shipmentInput.senderPhone, shipmentInput.senderPhoneCountry),
+        recipient: shipmentInput.recipient,
+        recipientPhone: formatPhoneForShipmentLabel(shipmentInput.recipientPhone, shipmentInput.recipientPhoneCountry),
+        originStation,
+        destinationStation,
+        deliveryMethod: shipmentInput.deliveryMethod || "Station pickup",
+        deliveryAddress: shipmentInput.deliveryAddress,
+        category: shipmentInput.category || "Parcel",
+        description: shipmentInput.description,
+        quantity: shipmentInput.quantity,
+        weightKg: shipmentInput.weightKg,
+        createdAt: new Date().toISOString(),
+      });
       setModal(null);
       setActivePage("Shipments & Consignments");
       navigate("Shipments & Consignments");
       setSearch("");
       setStatusFilter("All status");
       setShipmentPage(1);
-      setToast(`Shipment ${created.waybill} booked and waybill assigned.`);
+      setToast("");
+      try {
+        await refreshWorkspace();
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : "Unknown refresh error.";
+        setToast(`Shipment ${created.waybill} was created, but the shipment list could not be refreshed: ${detail}`);
+      }
     } catch (error) {
       setToast(error instanceof Error ? error.message : "Could not create shipment.");
+    } finally {
+      shipmentSubmissionInFlight.current = false;
+      setIsShipmentSubmitting(false);
     }
   }
 
@@ -949,7 +1234,9 @@ export default function NenoApp({
       await refreshWorkspace();
       setToast(method === "POST" ? "Record created." : "Record updated.");
     } catch (error) {
-      setToast(error instanceof Error ? error.message : "Could not save this record.");
+      const message = error instanceof Error ? error.message : "Could not save this record.";
+      setToast(message);
+      throw new Error(message);
     }
   }
 
@@ -959,8 +1246,19 @@ export default function NenoApp({
       await refreshWorkspace();
       setToast("Record deleted.");
     } catch (error) {
-      setToast(error instanceof Error ? error.message : "Could not delete this record.");
+      const message = error instanceof Error ? error.message : "Could not delete this record.";
+      setToast(message);
+      throw new Error(message);
     }
+  }
+
+  async function inviteDriver(employeeId: string) {
+    const result = await tenantApi<{ message: string }>(
+      `/api/tenant/employees/${encodeURIComponent(employeeId)}/invite-driver`,
+      { method: "POST" },
+    );
+    setToast(result.message);
+    return result.message;
   }
 
   function exportShipments() {
@@ -985,7 +1283,17 @@ export default function NenoApp({
     setToast("Analytics report downloaded");
   }
 
-  function renderShipmentTable(rows: Shipment[], startIndex = 0, sortable = false) {
+  function renderShipmentTable(
+    rows: Shipment[],
+    startIndex = 0,
+    sortable = false,
+    tableOptions: {
+      tabs?: DataTableTab[];
+      activeTab?: string;
+      onTabChange?: (value: string) => void;
+      toolbar?: ReactNode;
+    } = {},
+  ) {
     function sortHeading(label: string, key: typeof shipmentSortKey) {
       if (!sortable) return label;
       return <button className="sort-heading" onClick={() => {
@@ -999,8 +1307,14 @@ export default function NenoApp({
     }
 
     return (
-      <div className="table-scroll">
-        <table className="shipment-table">
+      <DataTable
+        activeTab={tableOptions.activeTab}
+        ariaLabel="Shipment records"
+        onTabChange={tableOptions.onTabChange}
+        tabs={tableOptions.tabs}
+        toolbar={tableOptions.toolbar}
+        tableClassName="shipment-table"
+      >
           <thead><tr><th>#</th><th>{sortHeading("Waybill", "id")}</th><th>{sortHeading("Recipient", "recipient")}</th><th>{sortHeading("Route", "route")}</th><th>{sortHeading("Service", "service")}</th><th>{sortHeading("Status", "status")}</th><th>{sortHeading("Created", "date")}</th><th>{sortHeading("Amount", "amount")}</th><th /></tr></thead>
           <tbody>
             {rows.map((shipment, index) => (
@@ -1013,13 +1327,45 @@ export default function NenoApp({
                 <td><StatusBadge status={shipment.status} /></td>
                 <td className="muted-cell">{shipment.date}</td>
                 <td className="strong-cell">{formatCurrency(shipment.amount)}</td>
-                <td><button className="icon-button table-more" aria-label={`View ${shipment.id}`} onClick={() => setSelectedShipment(shipment)}><MoreHorizontal size={18} /></button></td>
+                <td>
+                  <div
+                    className="shipment-row-action-wrap"
+                    ref={openShipmentActions?.waybill === shipment.id ? shipmentActionsRef : null}
+                  >
+                    <button
+                      className="icon-button table-more"
+                      aria-label={`Shipment actions for ${shipment.id}`}
+                      aria-haspopup="menu"
+                      aria-expanded={openShipmentActions?.waybill === shipment.id}
+                      onClick={(event) => toggleShipmentActions(shipment, event)}
+                    >
+                      <MoreHorizontal size={18} />
+                    </button>
+                    {openShipmentActions?.waybill === shipment.id && (
+                      <div
+                        className="shipment-row-actions"
+                        role="menu"
+                        aria-label={`Actions for ${shipment.id}`}
+                        style={{ top: openShipmentActions.top, left: openShipmentActions.left }}
+                      >
+                        <button className="dropdown-action" role="menuitem" onClick={() => { setOpenShipmentActions(null); setSelectedShipment(shipment); }}>
+                          <Eye size={15} /> View details
+                        </button>
+                        <button className="dropdown-action" role="menuitem" onClick={() => openShipmentLabel(shipment)}>
+                          <Printer size={15} /> Generate shipping label
+                        </button>
+                        <button className="dropdown-action" role="menuitem" onClick={() => showTracking(shipment.id)}>
+                          <MapPin size={15} /> Track shipment
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </td>
               </tr>
             ))}
             {rows.length === 0 && <tr><td className="empty-row" colSpan={9}>No shipments match your search.</td></tr>}
           </tbody>
-        </table>
-      </div>
+      </DataTable>
     );
   }
 
@@ -1043,7 +1389,7 @@ export default function NenoApp({
       <>
         <div className="welcome-row">
           <div><p className="eyebrow">{formatKenyanDate()}</p><h1>Operations overview</h1><p className="page-intro">A live summary of shipment and finance records in the tenant database.</p></div>
-          <div className="welcome-actions"><button className="button button-outline" onClick={exportAnalytics}><Download size={16} /> Export report</button>{canWriteOperations && <button className="button button-primary" onClick={() => setModal("shipment")}><Plus size={17} /> New shipment</button>}</div>
+          <div className="welcome-actions"><button className="button button-outline" onClick={exportAnalytics}><Download size={16} /> Export report</button>{canCreateShipment && <button className="button button-primary" onClick={() => setModal("shipment")}><Plus size={17} /> New shipment</button>}</div>
         </div>
         <section className="metrics-grid">
           <StatCard icon={Package} tag="Current records" label="Total shipments" value={shipmentMetrics.total} unit="in workspace" caption="Saved shipment records" href="#recent-shipments" />
@@ -1084,9 +1430,16 @@ export default function NenoApp({
   function renderShipments() {
     const inTransitCount = shipments.filter((item) => item.status === "In transit").length;
     const exceptionCount = shipments.filter((item) => item.status === "Delayed").length;
+    const shipmentTabs: DataTableTab[] = [
+      { value: "all", label: "All shipments", count: shipments.length },
+      { value: "transit", label: "In transit", count: inTransitCount },
+      { value: "pickup", label: "At pickup", count: shipments.filter((item) => isAwaitingCollection(item.status)).length },
+      { value: "exceptions", label: "Needs attention", count: shipments.filter((item) => ["Delayed", "Delivery attempted", "On hold", "Lost", "Damaged"].includes(item.status)).length },
+      { value: "delivered", label: "Delivered", count: shipments.filter((item) => item.status === "Delivered").length },
+    ];
     return (
       <>
-        <div className="welcome-row page-title-row"><div><p className="eyebrow">Operations / Shipments</p><h1>Shipments</h1><p className="page-intro">Create, track and manage every parcel in your network.</p></div>{canWriteOperations && <button className="button button-primary" onClick={() => setModal("shipment")}><Plus size={17} /> New shipment</button>}</div>
+        <div className="welcome-row page-title-row"><div><p className="eyebrow">Operations / Shipments</p><h1>Shipments</h1><p className="page-intro">Create, track and manage every parcel in your network.</p></div>{canCreateShipment && <button className="button button-primary" onClick={() => setModal("shipment")}><Plus size={17} /> New shipment</button>}</div>
         <section className="metrics-grid">
           <StatCard icon={Package} tag="All routes" label="All shipments" value={shipments.length} caption="Across all routes" href="#shipment-records" />
           <StatCard icon={Truck} tone="orange" tag="Current status" label="In transit" value={inTransitCount} unit={inTransitCount === 1 ? "shipment" : "shipments"} caption="Currently moving" href="#shipment-records" />
@@ -1094,10 +1447,20 @@ export default function NenoApp({
           <StatCard icon={Clock3} tone="red" tag="Follow-up" label="Exceptions" value={exceptionCount} caption="Need attention" href="#shipment-records" valueClassName="orange-number" />
         </section>
         <section className="panel full-table-panel" id="shipment-records">
-          <div className="table-toolbar"><div className="search-field"><Search size={16} /><input placeholder="Search waybill, sender or recipient..." value={search} onChange={(event) => { setSearch(event.target.value); setShipmentPage(1); }} /><kbd>⌘ K</kbd></div><div className="toolbar-actions"><label className="select-button filter-select"><Filter size={15} /><select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setShipmentPage(1); }}><option>All status</option>{statusOptions.map((status) => <option key={status}>{status}</option>)}</select><ChevronDown size={14} /></label>{canWriteOperations && <label className="button button-outline button-small csv-import-button"><FileText size={15} /> Import CSV<input className="csv-import-input" type="file" accept=".csv,text/csv" aria-label="Import shipments from CSV" onChange={importShipmentCsv} /></label>}<button className="button button-outline button-small" onClick={exportShipments}><Download size={15} /> Export</button></div></div>
-          <div className="table-note">{filteredShipments.length} shipments <span>·</span> Updated just now</div>
-          {renderShipmentTable(shipmentPageRows, (visibleShipmentPage - 1) * shipmentPageSize, true)}
-          <div className="table-pagination"><span>Showing <strong>{sortedShipments.length ? (visibleShipmentPage - 1) * shipmentPageSize + 1 : 0}–{Math.min(visibleShipmentPage * shipmentPageSize, sortedShipments.length)}</strong> of <strong>{sortedShipments.length}</strong> results</span><div><label className="select-button page-size-select"><span>Rows</span><select aria-label="Rows per page" value={shipmentPageSize} onChange={(event) => { setShipmentPageSize(Number(event.target.value)); setShipmentPage(1); }}><option value={10}>10</option><option value={25}>25</option><option value={50}>50</option></select></label><button className="pagination-button" disabled={visibleShipmentPage === 1} onClick={() => setShipmentPage(visibleShipmentPage - 1)}><ChevronLeft size={15} /> Previous</button><span className="page-count">{visibleShipmentPage} / {shipmentPageCount}</span><button className="pagination-button" disabled={visibleShipmentPage === shipmentPageCount} onClick={() => setShipmentPage(visibleShipmentPage + 1)}>Next <ChevronRight size={15} /></button></div></div>
+          {renderShipmentTable(shipmentPageRows, (visibleShipmentPage - 1) * shipmentPageSize, true, {
+            activeTab: shipmentCategoryFilter,
+            onTabChange: (value) => { setShipmentCategoryFilter(value); setShipmentPage(1); },
+            tabs: shipmentTabs,
+            toolbar: <div className="table-toolbar">
+              <div className="search-field"><Search size={16} /><input placeholder="Search waybill, sender or recipient..." value={search} onChange={(event) => { setSearch(event.target.value); setShipmentPage(1); }} /><kbd>⌘ K</kbd></div>
+              <div className="toolbar-actions">
+                <SearchableSelect className="filter-select" hideLabel label="Filter shipments by status" name="shipment-status-filter" onChange={(value) => { setStatusFilter(value); setShipmentPage(1); }} options={[{ value: "All status", label: "All status" }, ...statusOptions.map((status) => ({ value: status, label: status }))]} value={statusFilter} />
+                {canWriteOperations && <label className="button button-outline button-small csv-import-button"><FileText size={15} /> Import CSV<input className="csv-import-input" type="file" accept=".csv,text/csv" aria-label="Import shipments from CSV" onChange={importShipmentCsv} /></label>}
+                <button className="button button-outline button-small" onClick={exportShipments}><Download size={15} /> Export</button>
+              </div>
+            </div>,
+          })}
+          <div className="table-pagination"><span>Showing <strong>{sortedShipments.length ? (visibleShipmentPage - 1) * shipmentPageSize + 1 : 0}–{Math.min(visibleShipmentPage * shipmentPageSize, sortedShipments.length)}</strong> of <strong>{sortedShipments.length}</strong> results</span><div><SearchableSelect className="page-size-select" hideLabel label="Rows per page" name="shipment-page-size" onChange={(value) => { setShipmentPageSize(Number(value)); setShipmentPage(1); }} options={[10, 25, 50].map((size) => ({ value: String(size), label: String(size) }))} value={String(shipmentPageSize)} /><button className="pagination-button" disabled={visibleShipmentPage === 1} onClick={() => setShipmentPage(visibleShipmentPage - 1)}><ChevronLeft size={15} /> Previous</button><span className="page-count">{visibleShipmentPage} / {shipmentPageCount}</span><button className="pagination-button" disabled={visibleShipmentPage === shipmentPageCount} onClick={() => setShipmentPage(visibleShipmentPage + 1)}>Next <ChevronRight size={15} /></button></div></div>
         </section>
       </>
     );
@@ -1126,27 +1489,46 @@ export default function NenoApp({
           <StatCard icon={Activity} tone="orange" tag="Network capacity" label="Station occupancy" value={`${networkOccupancy}%`} caption="Based on linked active parcels" href="#station-list" />
         </section>
         <section className="station-cards" id="station-list">{stationMetrics.map(({ station, activeParcels, occupancy, awaitingCollection, collectedToday }) => {
-          return <article className="panel station-card" key={station.name}><div className="station-card-top"><span className="large-station-icon"><Warehouse size={20} /></span><button className="icon-button" aria-label={`More options for ${station.name}`} onClick={() => setToast(`${station.name} · ${station.manager}`)}><MoreHorizontal size={19} /></button></div><div className="station-card-title"><div><h2>{station.name}</h2><p><MapPin size={13} />{station.location}</p></div><select disabled={!canWriteStations} className={`station-status-select ${station.status.toLowerCase()}`} aria-label={`Set ${station.name} status`} value={station.status} onChange={(event) => updateStationStatus(station, event.target.value as Station["status"])}><option>Open</option><option>Busy</option><option>Closed</option></select></div><div className="station-manager"><span className="avatar avatar-small">{initialFor(station.manager)}</span><span>Managed by <strong>{station.manager}</strong></span></div><div className="station-capacity"><div><span>Active linked parcels</span><strong>{activeParcels} <small>/ {station.capacity}</small></strong></div><div className="load-track"><i style={{ width: `${occupancy}%` }} /></div></div><div className="station-card-stats"><div><span>Awaiting pickup</span><strong>{awaitingCollection}</strong></div><div><span>Collected today</span><strong>{collectedToday}</strong></div></div><div className="station-card-footer"><span className="station-open"><i />           {station.status === "Closed" ? "Currently closed" : station.operatingHours || "Hours not configured"}</span><button className="text-button" onClick={() => { setSearch(station.name); setStatusFilter("At pickup station"); setShipmentPage(1); navigate("Shipments"); }}>View parcels <ArrowRight size={13} /></button></div>{(station.code || station.county || station.phone || station.email || station.mpesaTill) && <div className="station-extra-details">{station.code && <span>Code <strong>{station.code}</strong></span>}{station.county && <span>County <strong>{station.county}</strong></span>}{station.phone && <span>Phone <strong>{station.phone}</strong></span>}{station.email && <span>Email <strong>{station.email}</strong></span>}{station.mpesaTill && <span>M-Pesa Till <strong>{station.mpesaTill}</strong></span>}</div>}</article>;
+          return (
+            <article className="panel station-card" key={station.name}>
+              <div className="station-card-top"><span className="large-station-icon"><Warehouse size={20} /></span><button className="icon-button" aria-label={`More options for ${station.name}`} onClick={() => setToast(`${station.name} · ${station.manager}`)}><MoreHorizontal size={19} /></button></div>
+              <div className="station-card-title">
+                <div><h2>{station.name}</h2><p><MapPin size={13} />{station.location}</p></div>
+                <SearchableSelect
+                  className={`station-status-select ${station.status.toLowerCase()}`}
+                  disabled={!canWriteStations}
+                  hideLabel
+                  label={`Set ${station.name} status`}
+                  name={`station-status-${station.id ?? station.name}`}
+                  value={station.status}
+                  onChange={(value) => updateStationStatus(station, value as Station["status"])}
+                  options={["Open", "Busy", "Closed"].map((status) => ({ value: status, label: status }))}
+                />
+              </div>
+              <div className="station-manager"><span className="avatar avatar-small">{initialFor(station.manager)}</span><span>Managed by <strong>{station.manager}</strong></span></div>
+              <div className="station-capacity"><div><span>Active linked parcels</span><strong>{activeParcels} <small>/ {station.capacity}</small></strong></div><div className="load-track"><i style={{ width: `${occupancy}%` }} /></div></div>
+              <div className="station-card-stats"><div><span>Awaiting pickup</span><strong>{awaitingCollection}</strong></div><div><span>Collected today</span><strong>{collectedToday}</strong></div></div>
+              <div className="station-card-footer"><span className="station-open"><i />{station.status === "Closed" ? "Currently closed" : station.operatingHours || "Hours not configured"}</span><button className="text-button" onClick={() => { setSearch(station.name); setStatusFilter("At pickup station"); setShipmentPage(1); navigate("Shipments"); }}>View parcels <ArrowRight size={13} /></button></div>
+              {(station.code || station.county || station.phone || station.email || station.mpesaTill) && <div className="station-extra-details">{station.code && <span>Code <strong>{station.code}</strong></span>}{station.county && <span>County <strong>{station.county}</strong></span>}{station.phone && <span>Phone <strong>{station.phone}</strong></span>}{station.email && <span>Email <strong>{station.email}</strong></span>}{station.mpesaTill && <span>M-Pesa Till <strong>{station.mpesaTill}</strong></span>}</div>}
+            </article>
+          );
         })}</section>
         <section className="panel recent-panel station-arrivals" id="station-arrivals">
           <div className="panel-heading"><div><h2>Ready for collection</h2><p>Update a parcel when the recipient picks it up.</p></div><button className="button button-outline button-small" onClick={() => { setStatusFilter("At pickup station"); setShipmentPage(1); navigate("Shipments"); }}>View all parcels <ArrowRight size={14} /></button></div>
-          <div className="table-toolbar">
+          <div className="table-note">{filteredArrivals.length} parcel(s) ready for collection</div>
+          <DataTable ariaLabel="Parcels ready for collection" toolbar={<div className="table-toolbar">
             <label className="search-field module-search"><Search size={15} /><input aria-label="Search ready-for-collection parcels" placeholder="Search waybill, recipient or station..." value={arrivalSearch} onChange={(event) => { setArrivalSearch(event.target.value); setArrivalPage(1); }} /></label>
             <div className="toolbar-actions">
-              <label className="select-button filter-select"><Filter size={14} /><select aria-label="Filter arrivals by station" value={arrivalStation} onChange={(event) => { setArrivalStation(event.target.value); setArrivalPage(1); }}><option>All stations</option>{stations.map((station) => <option key={station.name}>{station.name}</option>)}</select></label>
-              <label className="select-button page-size-select"><span>Rows</span><select aria-label="Arrival rows per page" value={arrivalPageSize} onChange={(event) => { setArrivalPageSize(Number(event.target.value)); setArrivalPage(1); }}><option value={10}>10</option><option value={25}>25</option><option value={50}>50</option></select></label>
+              <SearchableSelect className="filter-select" hideLabel label="Filter arrivals by station" name="arrival-station-filter" onChange={(value) => { setArrivalStation(value); setArrivalPage(1); }} options={[{ value: "All stations", label: "All stations" }, ...stations.map((station) => ({ value: station.name, label: station.name }))]} value={arrivalStation} />
+              <SearchableSelect className="page-size-select" hideLabel label="Arrival rows per page" name="arrival-page-size" onChange={(value) => { setArrivalPageSize(Number(value)); setArrivalPage(1); }} options={[10, 25, 50].map((size) => ({ value: String(size), label: String(size) }))} value={String(arrivalPageSize)} />
             </div>
-          </div>
-          <div className="table-note">{filteredArrivals.length} parcel(s) ready for collection</div>
-          <div className="table-scroll">
-            <table className="shipment-table">
+          </div>} tableClassName="shipment-table">
               <thead><tr><th>#</th><th>{arrivalSortHeading("Waybill", "id")}</th><th>{arrivalSortHeading("Recipient", "recipient")}</th><th>{arrivalSortHeading("Pickup station", "station")}</th><th>{arrivalSortHeading("Arrived", "date")}</th><th>Status</th><th>Action</th></tr></thead>
               <tbody>
                 {arrivalPageRows.map((shipment, index) => <tr key={shipment.id}><td>{(visibleArrivalPage - 1) * arrivalPageSize + index + 1}</td><td><button className="waybill-link" onClick={() => setSelectedShipment(shipment)}>{shipment.id}</button></td><td className="strong-cell">{shipment.recipient}</td><td>{shipment.station}</td><td className="muted-cell">{shipment.date}</td><td><StatusBadge status={shipment.status} /></td><td><button disabled={!canWriteStations} className="button button-outline button-small collect-button" onClick={() => updateShipmentStatus(shipment.id, "Delivered")}><Check size={14} /> Mark collected</button></td></tr>)}
                 {!arrivalPageRows.length && <tr><td className="empty-row" colSpan={7}>No parcels match these filters.</td></tr>}
               </tbody>
-            </table>
-          </div>
+          </DataTable>
           <div className="table-pagination"><span>Showing <strong>{filteredArrivals.length ? (visibleArrivalPage - 1) * arrivalPageSize + 1 : 0}–{Math.min(visibleArrivalPage * arrivalPageSize, filteredArrivals.length)}</strong> of <strong>{filteredArrivals.length}</strong> parcels</span><div><button className="pagination-button" disabled={visibleArrivalPage === 1} onClick={() => setArrivalPage(visibleArrivalPage - 1)}><ChevronLeft size={14} /> Previous</button><span className="page-count">{visibleArrivalPage} / {arrivalPageCount}</span><button className="pagination-button" disabled={visibleArrivalPage === arrivalPageCount} onClick={() => setArrivalPage(visibleArrivalPage + 1)}>Next <ChevronRight size={14} /></button></div></div>
         </section>
       </>
@@ -1196,7 +1578,12 @@ export default function NenoApp({
     }));
     const maxIncome = Math.max(1, ...incomeByCategory.map((entry) => entry.total));
     const maxExpense = Math.max(1, ...expensesByCategory.map((entry) => entry.total));
-    const canRecordFinancials = isSuperAdmin || (roleWritePermissions[activeRole] ?? []).includes("finance-accounting");
+    const canRecordFinancials = isSuperAdmin || (defaultRoleWritePermissions[activeRole] ?? []).includes("finance-accounting");
+    const cashflowTabs: DataTableTab[] = [
+      { value: "All types", label: "All entries", count: cashflowEntries.length },
+      { value: "Income", label: "Income", count: incomeEntries.length },
+      { value: "Expense", label: "Expenses", count: expenseEntries.length },
+    ];
     return (
       <>
         <div className="welcome-row page-title-row">
@@ -1227,23 +1614,26 @@ export default function NenoApp({
               {expensesByCategory.map(({ category, total }) => <div className="cashflow-category-row" key={category}><div><span>{category}</span><strong>{formatCurrency(total)}</strong></div><i><b style={{ width: `${total / maxExpense * 100}%` }} /></i></div>)}
             </article>
           </div>
-          <div className="table-note">{filteredCashflowEntries.length} matching income and expense entries <span>·</span> illustrative values are clearly marked</div>
-          <div className="table-toolbar">
+          <div className="table-note">{filteredCashflowEntries.length} matching income and expense entries</div>
+          <DataTable
+            activeTab={cashflowTypeFilter}
+            ariaLabel="Income and expense records"
+            onTabChange={(value) => { setCashflowTypeFilter(value as typeof cashflowTypeFilter); setCashflowPage(1); }}
+            tabs={cashflowTabs}
+            toolbar={<div className="table-toolbar">
             <label className="search-field module-search"><Search size={15} /><input aria-label="Search income and expense records" placeholder="Search category, station or reference..." value={cashflowSearch} onChange={(event) => { setCashflowSearch(event.target.value); setCashflowPage(1); }} /></label>
             <div className="toolbar-actions">
-              <label className="select-button filter-select"><Filter size={14} /><select aria-label="Filter cashflow by type" value={cashflowTypeFilter} onChange={(event) => { setCashflowTypeFilter(event.target.value as typeof cashflowTypeFilter); setCashflowPage(1); }}><option>All types</option><option>Income</option><option>Expense</option></select></label>
-              <label className="select-button page-size-select"><span>Rows</span><select aria-label="Cashflow rows per page" value={cashflowPageSize} onChange={(event) => { setCashflowPageSize(Number(event.target.value)); setCashflowPage(1); }}><option value={10}>10</option><option value={25}>25</option><option value={50}>50</option></select></label>
+              <SearchableSelect className="page-size-select" hideLabel label="Cashflow rows per page" name="cashflow-page-size" onChange={(value) => { setCashflowPageSize(Number(value)); setCashflowPage(1); }} options={[10, 25, 50].map((size) => ({ value: String(size), label: String(size) }))} value={String(cashflowPageSize)} />
             </div>
-          </div>
-          <div className="table-scroll">
-            <table className="shipment-table cashflow-table">
+          </div>}
+            tableClassName="shipment-table cashflow-table"
+          >
               <thead><tr><th>#</th><th>{cashflowSortHeading("Date", "date")}</th><th>Type</th><th>{cashflowSortHeading("Category", "category")}</th><th>{cashflowSortHeading("Station", "station")}</th><th>Reference</th><th>Description</th><th>{cashflowSortHeading("Amount", "amount")}</th></tr></thead>
               <tbody>
                 {cashflowPageRows.map((entry, index) => <tr key={entry.id}><td>{(visibleCashflowPage - 1) * cashflowPageSize + index + 1}</td><td>{entry.date}</td><td><span className={`cashflow-type ${entry.type.toLowerCase()}`}>{entry.type}</span></td><td>{entry.category}</td><td>{entry.station}</td><td>{entry.reference}</td><td>{entry.description}</td><td className="strong-cell">{formatCurrency(entry.amount)}</td></tr>)}
                 {!cashflowPageRows.length && <tr><td className="empty-row" colSpan={8}>No income or expense entries match these filters.</td></tr>}
               </tbody>
-            </table>
-          </div>
+          </DataTable>
           <div className="table-pagination"><span>Showing <strong>{filteredCashflowEntries.length ? (visibleCashflowPage - 1) * cashflowPageSize + 1 : 0}–{Math.min(visibleCashflowPage * cashflowPageSize, filteredCashflowEntries.length)}</strong> of <strong>{filteredCashflowEntries.length}</strong> entries</span><div><button className="pagination-button" disabled={visibleCashflowPage === 1} onClick={() => setCashflowPage(visibleCashflowPage - 1)}><ChevronLeft size={14} /> Previous</button><span className="page-count">{visibleCashflowPage} / {cashflowPageCount}</span><button className="pagination-button" disabled={visibleCashflowPage === cashflowPageCount} onClick={() => setCashflowPage(visibleCashflowPage + 1)}>Next <ChevronRight size={14} /></button></div></div>
           <p className="cashflow-disclaimer">Financial entries are stored in the tenant database. Manually recorded shipment payments have not been independently verified by a payment provider.</p>
         </section>
@@ -1263,37 +1653,29 @@ export default function NenoApp({
   function renderRolesPermissions() {
     const permittedGroups = isSuperAdmin
       ? moduleGroups.map((group) => group.key)
-      : rolePermissions[activeRole] ?? [];
+      : defaultRolePermissions[activeRole] ?? [];
     const writableGroups = isSuperAdmin
       ? moduleGroups.map((group) => group.key)
-      : roleWritePermissions[activeRole] ?? [];
+      : defaultRoleWritePermissions[activeRole] ?? [];
     return (
       <>
         <div className="welcome-row page-title-row">
-          <div><p className="eyebrow">Administration / Access control</p><h1>Roles & permissions</h1><p className="page-intro">Configure which workspaces a role can see. This is a local preview, not production authentication.</p></div>
+          <div><p className="eyebrow">Administration / Access control</p><h1>Roles & permissions</h1><p className="page-intro">Review the workspace access associated with your assigned role.</p></div>
           <span className="select-button role-selector"><Users size={15} />Signed in as {activeRole}</span>
         </div>
-        <div className="permission-warning"><ShieldCheck size={17} /><div><strong>Access-control preview only</strong><span>Changes persist in this browser. Enforce roles and permissions on a trusted server before production use.</span></div></div>
+        <div className="permission-warning"><ShieldCheck size={17} /><div><strong>Role access is managed by the organization</strong><span>This page is read-only. Tenant APIs enforce access to protected actions.</span></div></div>
         <section className="panel permission-panel">
-          <div className="panel-heading"><div><h2>{activeRole} · workspace access</h2><p>Configure read and write access independently for each module area.</p></div><StatusBadge status="Configurable demo policy" /></div>
+          <div className="panel-heading"><div><h2>{activeRole} · workspace access</h2><p>These role presets control workspace navigation; protected actions are checked by the tenant API.</p></div><StatusBadge status="Role preset" /></div>
           <div className="permission-table">
             {moduleGroups.map((group) => (
               <div className="permission-row" key={group.key}>
-                <span><strong>{group.title}</strong><small>{group.items.length} pages · write access also requires read access</small></span>
-                <label className="permission-toggle">Read<input type="checkbox" checked={permittedGroups.includes(group.key)} disabled={activeRole === "Super Administrator"} onChange={() => {
-                  const removing = permittedGroups.includes(group.key);
-                  setRolePermissions((current) => ({ ...current, [activeRole]: removing ? permittedGroups.filter((key) => key !== group.key) : [...permittedGroups, group.key] }));
-                  if (removing) setRoleWritePermissions((current) => ({ ...current, [activeRole]: writableGroups.filter((key) => key !== group.key) }));
-                }} /></label>
-                <label className="permission-toggle">Write<input type="checkbox" checked={writableGroups.includes(group.key)} disabled={activeRole === "Super Administrator" || !permittedGroups.includes(group.key)} onChange={() => {
-                  const granting = !writableGroups.includes(group.key);
-                  setRoleWritePermissions((current) => ({ ...current, [activeRole]: granting ? [...writableGroups, group.key] : writableGroups.filter((key) => key !== group.key) }));
-                  if (granting) setRolePermissions((current) => ({ ...current, [activeRole]: permittedGroups.includes(group.key) ? permittedGroups : [...permittedGroups, group.key] }));
-                }} /></label>
+                <span><strong>{group.title}</strong><small>{group.items.length} pages</small></span>
+                <label className="permission-toggle">Read<input type="checkbox" checked={permittedGroups.includes(group.key)} disabled readOnly /></label>
+                <label className="permission-toggle">Write<input type="checkbox" checked={writableGroups.includes(group.key)} disabled readOnly /></label>
               </div>
             ))}
           </div>
-          {activeRole === "Super Administrator" && <div className="modal-info"><ShieldCheck size={15} /><span>Super Administrator always retains full workspace access in this preview.</span></div>}
+          {activeRole === "Super Administrator" && <div className="modal-info"><ShieldCheck size={15} /><span>Super administrators retain full workspace access.</span></div>}
         </section>
       </>
     );
@@ -1317,30 +1699,48 @@ export default function NenoApp({
                 <SectionIcon size={18} /><span><strong>{title}</strong><small>{description}</small></span><ChevronRight size={15} />
               </button>
             ))}
-            <div className="settings-menu-note"><ShieldCheck size={16} /><span>Demo workspace<br />Settings are saved locally.</span></div>
+            <div className="settings-menu-note"><ShieldCheck size={16} /><span>Workspace preferences<br />Saved on this device.</span></div>
           </aside>
           <section className="panel settings-content">
             {settingsSection === "General" && <>
               <div className="settings-section-head"><span className="eyebrow">GENERAL</span><h2>Workspace profile</h2><p>Company details and regional display preferences.</p></div>
               <div className="company-profile"><div className="company-mark">{user.tenantName.charAt(0).toUpperCase()}</div><div><strong>{user.tenantName}</strong><span>Business workspace · Kenya</span></div><span className="settings-status">Active</span></div>
               <div className="settings-section-head settings-subhead"><h2>Regional preferences</h2><p>Defaults used to format dates and shipment values in this browser.</p></div>
-              <div className="settings-two-fields"><div className="settings-field"><label htmlFor="settings-region">Default region</label><select id="settings-region" value={defaultRegion} disabled><option>Kenya</option></select></div><div className="settings-field"><label htmlFor="settings-currency">Currency display</label><select id="settings-currency" value={displayCurrency} disabled><option>KES · Kenyan Shilling</option></select></div></div>
+              <div className="settings-two-fields"><SearchableSelect className="settings-field" name="settings-region" label="Default region" value={defaultRegion} disabled options={[{ value: "Kenya", label: "Kenya" }]} /><SearchableSelect className="settings-field" name="settings-currency" label="Currency display" value={displayCurrency} disabled options={[{ value: "KES · Kenyan Shilling", label: "KES · Kenyan Shilling" }]} /></div>
               <div className="settings-info-card"><span className="settings-info-icon"><Building2 size={18} /></span><div><strong>Workspace data is tenant-backed</strong><p>Shipment, station, finance and operational records are stored in the {user.tenantName} tenant database. Regional preferences and panel layout stay in this browser.</p></div></div>
             </>}
             {settingsSection === "Team & access" && <>
-              <div className="settings-section-head"><span className="eyebrow">TEAM & ACCESS</span><h2>Workspace members</h2><p>Example team identities for this local preview. User accounts are not connected to sign-in.</p></div>
-              <div className="settings-team-list">{[["James Mwangi", "james@nenocourier.com", activeRole], ["Mary Wanjiru", "mary@nenocourier.com", "Station Manager"], ["Samuel Kamau", "samuel@nenocourier.com", "Rider"]].map((person) => <div className="team-row" key={person[1]}><span className="avatar">{initialFor(person[0])}</span><div><strong>{person[0]}</strong><span>{person[1]}</span></div><span className="role-pill">{person[2]}</span></div>)}</div>
-              <div className="settings-action-card"><div><strong>Role-based access</strong><p>Review which workspaces each preview role can read or update.</p></div><button className="button button-primary" onClick={() => navigate("Roles & Permissions")}>Manage permissions <ArrowRight size={15} /></button></div>
+              <div className="settings-section-head"><span className="eyebrow">TEAM & ACCESS</span><h2>Workspace members</h2><p>Invite real users to this workspace and manage access by role.</p></div>
+              {teamError && <div className="form-message form-message-error" role="alert">{teamError}</div>}
+              {teamNotice && <div className="form-message form-message-success" role="status">{teamNotice}</div>}
+              {["tenant_owner", "admin"].includes(user.tenantRole) || isSuperAdmin ? <form className="team-invite-form" onSubmit={(event) => void inviteTeamMember(event)}>
+                <label>Full name<input value={inviteName} onChange={(event) => setInviteName(event.target.value)} minLength={2} maxLength={120} required placeholder="Team member name" /></label>
+                <label>Email address<input type="email" value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} required placeholder="name@company.com" /></label>
+                <SearchableSelect className="team-role-select" label="Workspace role" name="invite-role" onChange={(value) => setInviteRole(value as typeof inviteRole)} options={tenantTeamRoles.map(([value, label]) => ({ value, label }))} value={inviteRole} />
+                <button className="button button-primary" type="submit" disabled={teamSaving}>{teamSaving ? <Clock3 size={15} /> : <Plus size={15} />} Send invitation</button>
+              </form> : <div className="settings-info-card"><span className="settings-info-icon"><ShieldCheck size={18} /></span><div><strong>Administrator access required</strong><p>Ask a workspace administrator to invite team members.</p></div></div>}
+              <div className="settings-team-section-title"><h3>Active workspace members</h3><button className="text-button" onClick={() => void refreshTeam()} disabled={teamLoading}>Refresh</button></div>
+              <div className="settings-team-list">{teamData.members.map((person) => <div className="team-row" key={person.id}><span className="avatar">{initialFor(person.full_name)}</span><div><strong>{person.full_name}</strong><span>{person.email}</span></div><span className={`role-pill ${person.status !== "active" ? "inactive" : ""}`}>{person.role.replaceAll("_", " ")} · {person.status}</span>{person.role === "station_agent" && <SearchableSelect className="team-station-assignment" label={`Station for ${person.full_name}`} name={`station-assignment-${person.id}`} placeholder="Unassigned" disabled={teamSaving || person.status !== "active"} value={person.station_id ?? ""} onChange={(stationId) => void assignStationMember(person.id, stationId || null)} options={stations.flatMap((station) => station.id && station.status !== "Closed" ? [{ value: station.id, label: station.name }] : [])} />}</div>)}
+                {!teamLoading && !teamData.members.length && <div className="empty-notices"><Users size={20} /><span>No workspace members were returned.</span></div>}
+                {teamLoading && <div className="empty-notices"><Clock3 size={20} /><span>Loading workspace members...</span></div>}
+              </div>
+              <div className="settings-team-section-title"><h3>Pending invitations</h3></div>
+              <div className="settings-team-list">{teamData.invitations.map((invite) => <div className="team-row" key={invite.id}><span className="avatar invite-avatar"><Clock3 size={15} /></span><div><strong>{invite.full_name}</strong><span>{invite.email} · Expires {formatKenyanDate(new Date(invite.expires_at))}</span></div><span className="role-pill pending">{invite.tenant_role.replaceAll("_", " ")} · pending</span>{(["tenant_owner", "admin"].includes(user.tenantRole) || isSuperAdmin) && <button className="icon-button team-revoke-button" aria-label={`Revoke invitation for ${invite.email}`} title="Revoke invitation" disabled={teamSaving} onClick={() => void revokeTeamInvitation(invite.id)}><X size={15} /></button>}</div>)}
+                {!teamLoading && !teamData.invitations.length && <p className="settings-empty-copy">No pending invitations.</p>}
+              </div>
+              <div className="settings-action-card"><div><strong>Role-based access</strong><p>Review which workspaces each role can read or update.</p></div><button className="button button-primary" onClick={() => navigate("Roles & Permissions")}>View role access <ArrowRight size={15} /></button></div>
             </>}
             {settingsSection === "Notifications" && <>
               <div className="settings-section-head"><span className="eyebrow">NOTIFICATIONS</span><h2>Notification channels</h2><p>Delivery status for workspace notification channels.</p></div>
-              <div className="settings-channel-list"><article><span className="settings-channel-icon"><Bell size={18} /></span><div><strong>In-app notifications</strong><p>Shipment arrivals, delays and delivery updates appear in the workspace.</p></div><span className="settings-status">Available</span></article><article><span className="settings-channel-icon muted"><Zap size={18} /></span><div><strong>Email and SMS</strong><p>Messages are queued in the database; a delivery provider and worker are not configured.</p></div><span className="settings-status unavailable">Queued only</span></article></div>
+              <div className="settings-channel-list"><article><span className="settings-channel-icon"><Bell size={18} /></span><div><strong>In-app notifications</strong><p>Shipment arrivals, delays and delivery updates appear in the workspace.</p></div><span className="settings-status">Available</span></article><article><span className="settings-channel-icon muted"><Zap size={18} /></span><div><strong>Email and SMS</strong><p>Email notices are sent through Resend when configured. SMS notices remain safely queued until an SMS provider is connected.</p></div><span className="settings-status">Email via Resend</span></article></div>
+              {emailDispatchMessage && <div className="form-message" role="status">{emailDispatchMessage}</div>}
+              {(["tenant_owner", "admin", "manager", "operations"].includes(user.tenantRole) || isSuperAdmin) && <button className="button button-outline settings-notice-action" onClick={() => void dispatchQueuedEmail()} disabled={emailDispatching}><Zap size={16} />{emailDispatching ? "Sending queued email..." : "Send pending email notices"}</button>}
               <button className="button button-outline settings-notice-action" onClick={markAllRead}><CheckCheck size={16} /> Mark all notifications as read</button>
             </>}
             {settingsSection === "Security" && <>
-              <div className="settings-section-head"><span className="eyebrow">SECURITY</span><h2>Access and account security</h2><p>Review the security boundaries for this workspace preview.</p></div>
-              <div className="settings-security-card"><span className="settings-security-icon"><ShieldCheck size={20} /></span><div><strong>Authentication is not configured</strong><p>Role selection and permissions are local previews. They do not authenticate users or enforce access on a server.</p></div></div>
-              <div className="settings-action-card"><div><strong>Permission controls</strong><p>Configure read and write access for the available preview roles.</p></div><button className="button button-primary" onClick={() => navigate("Roles & Permissions")}>Review permissions <ArrowRight size={15} /></button></div>
+              <div className="settings-section-head"><span className="eyebrow">SECURITY</span><h2>Access and account security</h2><p>Review the account protections and access policy for this workspace.</p></div>
+              <div className="settings-security-card"><span className="settings-security-icon"><ShieldCheck size={20} /></span><div><strong>Server-enforced sign-in is active</strong><p>Workspace sessions, role checks and password recovery are managed by Cargo360. Role access is displayed in a read-only policy view.</p></div></div>
+              <div className="settings-action-card"><div><strong>Permission controls</strong><p>Review the workspace access associated with your role.</p></div><button className="button button-primary" onClick={() => navigate("Roles & Permissions")}>Review permissions <ArrowRight size={15} /></button></div>
             </>}
           </section>
         </div>
@@ -1351,7 +1751,22 @@ export default function NenoApp({
   function renderPage() {
     if (selectedShipment) {
       const shipment = shipments.find((item) => item.id === selectedShipment.id) ?? selectedShipment;
-      return <section className="panel detail-panel"><button className="back-link" onClick={() => setSelectedShipment(null)}><ChevronLeft size={16} /> Back to {activePage === "Overview" ? "overview" : "shipments"}</button><div className="detail-heading"><div><span className="eyebrow">SHIPMENT DETAILS</span><h1>{shipment.id}</h1><p>Created {shipment.date}</p></div><StatusBadge status={shipment.status} /></div><div className="detail-route"><div><span>FROM</span><strong>{shipment.from}</strong><small>{shipment.sender}</small></div><div className="route-line"><i /><ArrowRight size={16} /><i /></div><div><span>TO</span><strong>{shipment.to}</strong><small>{shipment.recipient}</small></div></div><div className="detail-summary"><div><span>Service</span><strong>{shipment.service}</strong></div><div><span>Amount</span><strong>{formatCurrency(shipment.amount)}</strong></div><div><span>Pickup station</span><strong>{shipment.station}</strong></div><div><span>Waybill</span><strong>{shipment.id}</strong></div></div>      <div className="detail-actions"><button className="button button-outline" onClick={() => showTracking(shipment.id)}><Eye size={16} /> Public tracking view</button><label className={`select-button ${canWriteOperations ? "" : "disabled"}`}><Activity size={15} /><select disabled={!canWriteOperations} aria-label="Update shipment status" value={shipment.status} onChange={(event) => updateShipmentStatus(shipment.id, event.target.value as ShipmentStatus)}>{statusOptions.map((status) => <option key={status}>{status}</option>)}</select><ChevronDown size={14} /></label></div><div className="detail-history"><h2>Shipment history</h2><div className="timeline">{shipment.events.map((event, index) => <div className={`timeline-event ${index === 0 ? "latest" : ""}`} key={`${event.status}-${event.time}`}><span className="timeline-dot">{index === 0 && <i />}</span><div><div className="timeline-event-heading"><strong>{event.status}</strong><span>{event.time}</span></div><p>{event.detail}</p><span className="timeline-location"><MapPin size={12} />{event.location}{event.actor ? ` · ${event.actor}` : ""}</span></div></div>)}</div></div></section>;
+      return (
+        <section className="panel detail-panel">
+          <button className="back-link" onClick={() => setSelectedShipment(null)}><ChevronLeft size={16} /> Back to {activePage === "Overview" ? "overview" : "shipments"}</button>
+          <div className="detail-heading"><div><span className="eyebrow">SHIPMENT DETAILS</span><h1>{shipment.id}</h1><p>Created {shipment.date}</p></div><StatusBadge status={shipment.status} /></div>
+          <div className="detail-route"><div><span>FROM</span><strong>{shipment.from}</strong><small>{shipment.sender}</small></div><div className="route-line"><i /><ArrowRight size={16} /><i /></div><div><span>TO</span><strong>{shipment.to}</strong><small>{shipment.recipient}</small></div></div>
+          <div className="detail-summary"><div><span>Service</span><strong>{shipment.service}</strong></div><div><span>Amount</span><strong>{formatCurrency(shipment.amount)}</strong></div><div><span>Pickup station</span><strong>{shipment.station}</strong></div><div><span>Waybill</span><strong>{shipment.id}</strong></div></div>
+          <div className="detail-actions">
+            <button className="button button-outline" onClick={() => showTracking(shipment.id)}><Eye size={16} /> Public tracking view</button>
+            <button className="button button-outline" onClick={() => openShipmentLabel(shipment)}><Printer size={16} /> Generate shipping label</button>
+            {!isStationAgent
+              ? <SearchableSelect className="detail-status-select" disabled={!canWriteOperations} hideLabel label="Update shipment status" name={`shipment-status-${shipment.id}`} onChange={(value) => void updateShipmentStatus(shipment.id, value as ShipmentStatus)} options={statusOptions.map((status) => ({ value: status, label: status }))} value={shipment.status} />
+              : <span className="muted-cell">Use the station workflow to update this shipment.</span>}
+          </div>
+          <div className="detail-history"><h2>Shipment history</h2><div className="timeline">{shipment.events.map((event, index) => <div className={`timeline-event ${index === 0 ? "latest" : ""}`} key={`${event.status}-${event.time}`}><span className="timeline-dot">{index === 0 && <i />}</span><div><div className="timeline-event-heading"><strong>{event.status}</strong><span>{event.time}</span></div><p>{event.detail}</p><span className="timeline-location"><MapPin size={12} />{event.location}{event.actor ? ` · ${event.actor}` : ""}</span></div></div>)}</div></div>
+        </section>
+      );
     }
     if (activePage === "Overview" || activePage === "Command Centre") return renderOverview();
     if (activePage === "Shipments" || activePage === "Shipments & Consignments") return renderShipments();
@@ -1360,39 +1775,25 @@ export default function NenoApp({
     if (activePage === "Analytics" || activePage === "Business Intelligence") return renderAnalytics();
     if (activePage === "Notifications") return renderNotifications();
     if (activePage === "Settings") return renderSettings();
+    if (activePage === "Support tickets") return <TenantSupportTickets tenantName={user.tenantName} />;
     if (activePage === "Roles & Permissions") return renderRolesPermissions();
 
     const entry = activeModuleKey ? moduleByKey.get(activeModuleKey) : moduleByTitle.get(activePage);
     if (!entry) return renderOverview();
     const permittedGroups = isSuperAdmin
       ? moduleGroups.map((group) => group.key)
-      : rolePermissions[activeRole] ?? [];
+      : defaultRolePermissions[activeRole] ?? [];
     if (!permittedGroups.includes(entry.groupKey)) {
       return <section className="panel permission-denied"><ShieldCheck size={24} /><h1>Access not granted</h1><p>The {activeRole} role does not currently have access to {entry.groupTitle}.</p><button className="button button-outline" onClick={() => navigate("Roles & Permissions")}>Review role permissions</button></section>;
     }
 
-    const shipmentSummary = shipments.map((shipment) => ({
-      id: shipment.id,
-      sender: shipment.sender,
-      recipient: shipment.recipient,
-      from: shipment.from,
-      to: shipment.to,
-      status: shipment.status,
-      date: shipment.date,
-      amount: shipment.amount,
-      station: shipment.station,
-    }));
     if ([
-      "Parcel Processing",
       "Dispatch & Manifests",
+      "Receivable",
+      "Collection",
       "Inter-Station Transfers",
       "Deliveries",
-      "Pickup & Collection",
-      "Exceptions & Claims",
       "Returns Management",
-      "Incoming Shipments",
-      "Outgoing Shipments",
-      "Station Collections",
       "Station Reconciliation",
     ].includes(entry.title)) {
       return (
@@ -1403,11 +1804,19 @@ export default function NenoApp({
           stations={stations}
           manifests={manifests}
           deliveries={deliveries}
-          canWrite={isSuperAdmin || (roleWritePermissions[activeRole] ?? []).includes(entry.groupKey)}
+          canWrite={isSuperAdmin || (
+            (defaultRoleWritePermissions[activeRole] ?? []).includes(entry.groupKey)
+            && (!isStationAgent || ["Dispatch & Manifests", "Receivable", "Collection", "Inter-Station Transfers", "Returns Management"].includes(entry.title))
+          )}
           activeRole={activeRole}
+          stationScoped={isStationAgent}
+          currentStation={currentStation}
+          stationAssignmentError={stationAssignmentError}
+          vehicles={vehicles}
           onTransition={updateShipmentStatus}
           onCreateManifest={createManifest}
           onManifestAction={updateManifest}
+          onBulkStationAction={updateStationShipments}
           onCreateDelivery={createDeliveryAssignment}
           onDeliveryAction={updateDeliveryAssignment}
           onNotify={setToast}
@@ -1420,15 +1829,16 @@ export default function NenoApp({
         key={entry.key}
         module={entry}
         records={moduleRecords}
-        canWrite={isSuperAdmin || (roleWritePermissions[activeRole] ?? []).includes(entry.groupKey)}
-        shipments={shipmentSummary}
+        shipments={shipments}
+        manifests={manifests}
+        canWrite={isSuperAdmin || (defaultRoleWritePermissions[activeRole] ?? []).includes(entry.groupKey)}
         onCreate={(record) => saveModuleRecord(record, "POST")}
         onUpdate={(record) => saveModuleRecord(record, "PATCH")}
         onDelete={deleteModuleRecord}
+        onInviteDriver={inviteDriver}
+        onManifestAction={updateManifest}
         onNotify={setToast}
-        onOpenBooking={() => setModal("shipment")}
-        onTrack={showTracking}
-        onShipmentStatus={(waybill, status) => updateShipmentStatus(waybill, status)}
+        onTrack={(waybill) => router.push(`/${user.tenantPublicId}/track/${encodeURIComponent(waybill.trim().toUpperCase())}`)}
       />
     );
   }
@@ -1450,7 +1860,7 @@ export default function NenoApp({
     integrations: Zap,
     administration: ShieldCheck,
   };
-  const visibleNavGroups = moduleGroups.filter((group) => !group.standalone && (isSuperAdmin || (rolePermissions[activeRole] ?? []).includes(group.key)));
+  const visibleNavGroups = moduleGroups.filter((group) => !group.standalone && (isSuperAdmin || (defaultRolePermissions[activeRole] ?? []).includes(group.key)));
   const workspaceCrumb = { label: "Home", onClick: () => navigate("Command Centre", "workspace") };
   const currentPageCrumb = {
     label: navigationItemLabels[activePage] ?? activePage,
@@ -1477,8 +1887,10 @@ export default function NenoApp({
   if (moduleByKey.get(initialModuleKey ?? "")?.standalone) {
     return (
       <div className="standalone-portal-page">
+        {isStationAgent && workspaceLoaded && !currentStation && <div className="form-message form-message-error" role="status">{stationAssignmentError ?? "This station account is not assigned to a station. Ask a workspace administrator to assign one."}</div>}
         {renderPage()}
-        {modal === "shipment" && <ShipmentCreateModal stations={stations} onClose={() => setModal(null)} onSubmit={addShipment} />}
+        {modal === "shipment" && <ShipmentCreateModal stations={stations} isSubmitting={isShipmentSubmitting} fixedOriginStation={isStationAgent ? currentStation?.name : undefined} stationAssignmentRequired={isStationAgent && !currentStation} onClose={() => setModal(null)} onSubmit={addShipment} />}
+        {shipmentLabel && <ShipmentLabelModal shipment={shipmentLabel} onClose={() => setShipmentLabel(null)} />}
         {toast && <div className="toast-message" role="status"><span><Check size={15} /></span>{toast}<button aria-label="Dismiss message" onClick={() => setToast("")}><X size={15} /></button></div>}
       </div>
     );
@@ -1488,7 +1900,7 @@ export default function NenoApp({
     <div className={`app-shell ${mobileNavOpen ? "nav-open" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${sidebarResizing ? "sidebar-resizing" : ""}`} style={shellStyle}>
       {mobileNavOpen && <button className="mobile-backdrop" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} />}
       <aside className="sidebar">
-        <div className="brand-lockup"><Image className="brand-lockup-mark" src="/logistic360-icon.svg" alt="" width={34} height={34} priority /><div><strong>Logistic360</strong><small>BY SILVA VALLEY TECHNOLOGIES</small></div><button className="sidebar-collapse" aria-label={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"} title={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"} onClick={() => setSidebarCollapsed((current) => !current)}>{sidebarCollapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}</button></div>
+        <div className="brand-lockup"><Image className="brand-lockup-mark" src="/cargo360-icon.svg" alt="" width={34} height={34} priority /><div><strong>Cargo360</strong><small>BY SILVA VALLEY TECHNOLOGIES</small></div><button className="sidebar-collapse" aria-label={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"} title={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"} onClick={() => setSidebarCollapsed((current) => !current)}>{sidebarCollapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}</button></div>
         <nav className="primary-nav">
           {visibleNavGroups.map((group) => {
             const GroupIcon = navIcons[group.key] ?? Activity;
@@ -1509,6 +1921,7 @@ export default function NenoApp({
           <div className="nav-group utility-nav">
             <span className="nav-label">WORKSPACE TOOLS</span>
             <button className={`nav-item ${activePage === "Notifications" ? "active" : ""}`} onClick={() => navigate("Notifications")}><Bell size={16} /><span>Notifications</span>{unreadCount > 0 && <i className="nav-count notification-count">{unreadCount}</i>}</button>
+            <button className={`nav-item ${activePage === "Support tickets" ? "active" : ""}`} onClick={() => navigate("Support tickets")}><CircleHelp size={16} /><span>Support tickets</span></button>
             <button className={`nav-item ${activePage === "Settings" ? "active" : ""}`} onClick={() => navigate("Settings")}><Settings size={16} /><span>Settings</span></button>
           </div>
         </nav>
@@ -1552,8 +1965,9 @@ export default function NenoApp({
                 <span className="dropdown-kicker">YOUR WORKSPACE</span>
                 <button className="workspace-option selected" role="menuitem" onClick={() => setWorkspaceMenuOpen(false)}><OrganizationWorkspaceLogo tenantName={user.tenantName} tenantSlug={user.tenantSlug} /><span><strong>{user.tenantName}</strong><small>Current workspace</small></span><Check size={16} /></button>
                 <div className="dropdown-divider" />
+                <button className="dropdown-action" role="menuitem" onClick={() => { setWorkspaceMenuOpen(false); router.push("/access"); }}><Building2 size={16} /> Switch organization <ArrowRight size={14} /></button>
                 <button className="dropdown-action" role="menuitem" onClick={() => { setWorkspaceMenuOpen(false); navigate("Settings"); }}><Building2 size={16} /> Workspace settings <ArrowRight size={14} /></button>
-                <p className="dropdown-footnote">This account currently has access to one organization workspace.</p>
+                <p className="dropdown-footnote">Choose from the organizations and platform services assigned to your account.</p>
               </div>}
             </div>
             <nav className="breadcrumbs" aria-label="Breadcrumb">
@@ -1620,7 +2034,7 @@ export default function NenoApp({
               </div>}
             </div>
             <span className="topbar-divider" />
-            <button className="icon-button topbar-help" aria-label="Help" onClick={() => setToast("Support is not connected in this demo workspace.")}><CircleHelp size={18} /></button>
+            <button className="icon-button topbar-help" aria-label="Help and support tickets" onClick={() => navigate("Support tickets")}><CircleHelp size={18} /></button>
             <div className="notice-wrapper" ref={noticeMenuRef}><button className="icon-button notification-button" aria-label="Notifications" aria-expanded={noticeOpen} onClick={() => setNoticeOpen((open) => !open)}><Bell size={18} />{unreadCount > 0 && <i />}</button>{noticeOpen && <div className="notice-popover"><div className="notice-popover-head"><strong>Notifications</strong><button onClick={markAllRead}>Mark all read</button></div>{notices.slice(0, 3).map((notice) => <button className="notice-popover-row" key={notice.id} onClick={() => { navigate("Notifications"); setNoticeOpen(false); }}><span className={`notice-mini-icon ${notice.kind}`}><Bell size={14} /></span><span><strong>{notice.title}</strong><small>{notice.time}</small></span>{notice.unread && <i />}</button>)}<button className="notice-view-all" onClick={() => { navigate("Notifications"); setNoticeOpen(false); }}>View all notifications <ArrowRight size={13} /></button></div>}</div>
             <span className="topbar-divider" />
             <div className="account-menu-wrap" ref={accountMenuRef}>
@@ -1628,8 +2042,8 @@ export default function NenoApp({
               {accountMenuOpen && <div className="header-dropdown account-dropdown" role="menu" aria-label="Account menu">
                 <div className="account-summary"><span className="avatar user-avatar">{initialFor(user.fullName)}</span><span><strong>{user.fullName}</strong><small>{user.email}</small></span></div>
                 <div className="account-role-control"><span>Workspace role</span><strong>{activeRole}</strong></div>
-                {activeRole === "Rider" && <button className="dropdown-action" role="menuitem" onClick={() => { setAccountMenuOpen(false); router.push(`/${user.tenantSlug}/rider-mobile-portal`); }}><Truck size={16} /> Open rider workspace <ArrowRight size={14} /></button>}
-                {["Corporate Customer", "Individual Customer"].includes(activeRole) && <button className="dropdown-action" role="menuitem" onClick={() => { setAccountMenuOpen(false); router.push(`/${user.tenantSlug}/customer-portal`); }}><Package size={16} /> Open customer portal <ArrowRight size={14} /></button>}
+                {activeRole === "Rider" && <button className="dropdown-action" role="menuitem" onClick={() => { setAccountMenuOpen(false); router.push(`/${user.tenantPublicId}/rider-mobile-portal`); }}><Truck size={16} /> Open rider workspace <ArrowRight size={14} /></button>}
+                {["Corporate Customer", "Individual Customer"].includes(activeRole) && <button className="dropdown-action" role="menuitem" onClick={() => { setAccountMenuOpen(false); router.push(`/${user.tenantPublicId}/customer-portal`); }}><Package size={16} /> Open customer portal <ArrowRight size={14} /></button>}
                 <div className="dropdown-divider" />
                 {isSuperAdmin && <button className="dropdown-action" role="menuitem" onClick={() => { setAccountMenuOpen(false); router.push("/platform-admin"); }}><ShieldCheck size={16} /> Platform administration <ArrowRight size={14} /></button>}
                 <button className="dropdown-action" role="menuitem" onClick={() => { setAccountMenuOpen(false); navigate("Roles & Permissions"); }}><ShieldCheck size={16} /> Access & permissions <ArrowRight size={14} /></button>
@@ -1641,13 +2055,30 @@ export default function NenoApp({
           </div>
         </header>
         <div className={`page-content ${activePage === "Track shipment" || activePage === "Public Shipment Tracking" ? "tracking-page-content" : ""}`}>
-          {!moduleByTitle.has(activePage) && activePage !== "Roles & Permissions" && <DemoBanner>{`Connected to the ${user.tenantName} tenant database`}</DemoBanner>}
+          {isStationAgent && workspaceLoaded && !currentStation && <div className="form-message form-message-error" role="status">{stationAssignmentError ?? "This station account is not assigned to a station. Ask a workspace administrator to assign one."}</div>}
           {renderPage()}
           <footer className="app-footer"><span>© {new Date().getFullYear()} {user.tenantName}</span><span><i /> Tenant workspace · Kenya</span><button onClick={() => navigate("System Monitoring")}>System monitoring</button></footer>
         </div>
       </main>
-      {modal === "shipment" && <ShipmentCreateModal stations={stations} onClose={() => setModal(null)} onSubmit={addShipment} />}
-      {modal === "cashflow" && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><section className="modal-card" role="dialog" aria-modal="true" aria-labelledby="cashflow-entry-title"><div className="modal-heading"><div><span className="eyebrow">FINANCE · KES</span><h2 id="cashflow-entry-title">Record {cashflowType.toLowerCase()}</h2><p>Save an income or expense entry to the tenant ledger.</p></div><button className="icon-button" aria-label="Close form" onClick={() => setModal(null)}><X size={19} /></button></div><form onSubmit={addCashflowEntry}><div className="form-grid"><label>Category<select name="category" required defaultValue={(cashflowType === "Income" ? incomeCategories : expenseCategories)[0]}>{(cashflowType === "Income" ? incomeCategories : expenseCategories).map((category) => <option key={category}>{category}</option>)}</select></label><label>Amount (KES)<input name="amount" type="number" min="0.01" step="0.01" required placeholder="e.g. 1,250" /></label><label>Date<input name="date" type="date" defaultValue={new Date().toISOString().slice(0, 10)} required /></label><label>Station<select name="station" defaultValue="Network-wide" required><option>Network-wide</option>{stations.map((station) => <option key={station.name}>{station.name}</option>)}</select></label><label>Reference<input name="reference" placeholder="Optional receipt or source reference" /></label><label className="full-field">Description<input name="description" required placeholder="Short explanation for this entry" /></label></div><div className="modal-info"><CircleDollarSign size={16} /><span>This financial entry is audit-recorded, but does not connect to bank or M-Pesa settlement.</span></div><div className="modal-actions"><button type="button" className="button button-outline" onClick={() => setModal(null)}>Cancel</button><button type="submit" className="button button-primary"><Plus size={16} /> Save {cashflowType.toLowerCase()}</button></div></form></section></div>}
+      {modal === "shipment" && <ShipmentCreateModal stations={stations} isSubmitting={isShipmentSubmitting} fixedOriginStation={isStationAgent ? currentStation?.name : undefined} stationAssignmentRequired={isStationAgent && !currentStation} onClose={() => setModal(null)} onSubmit={addShipment} />}
+      {shipmentLabel && <ShipmentLabelModal shipment={shipmentLabel} onClose={() => setShipmentLabel(null)} />}
+      {modal === "cashflow" && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}>
+        <section className="modal-card" role="dialog" aria-modal="true" aria-labelledby="cashflow-entry-title">
+          <div className="modal-heading"><div><span className="eyebrow">FINANCE · KES</span><h2 id="cashflow-entry-title">Record {cashflowType.toLowerCase()}</h2><p>Save an income or expense entry to the tenant ledger.</p></div><button className="icon-button" aria-label="Close form" onClick={() => setModal(null)}><X size={19} /></button></div>
+          <form onSubmit={addCashflowEntry}>
+            <div className="form-grid">
+              <SearchableSelect label="Category" name="category" required defaultValue={(cashflowType === "Income" ? incomeCategories : expenseCategories)[0]} options={(cashflowType === "Income" ? incomeCategories : expenseCategories).map((category) => ({ value: category, label: category }))} />
+              <label>Amount (KES)<input name="amount" type="number" min="0.01" step="0.01" required placeholder="e.g. 1,250" /></label>
+              <label>Date<input name="date" type="date" defaultValue={new Date().toISOString().slice(0, 10)} required /></label>
+              <SearchableSelect label="Station" name="station" defaultValue="Network-wide" required options={[{ value: "Network-wide", label: "Network-wide" }, ...stations.map((station) => ({ value: station.name, label: station.name }))]} />
+              <label>Reference<input name="reference" placeholder="Optional receipt or source reference" /></label>
+              <label className="full-field">Description<input name="description" required placeholder="Short explanation for this entry" /></label>
+            </div>
+            <div className="modal-info"><CircleDollarSign size={16} /><span>This financial entry is audit-recorded, but does not connect to bank or M-Pesa settlement.</span></div>
+            <div className="modal-actions"><button type="button" className="button button-outline" onClick={() => setModal(null)}>Cancel</button><button type="submit" className="button button-primary"><Plus size={16} /> Save {cashflowType.toLowerCase()}</button></div>
+          </form>
+        </section>
+      </div>}
       {modal === "station" && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><section className="modal-card shipment-modal" role="dialog" aria-modal="true" aria-labelledby="create-station-title"><div className="modal-heading"><div><span className="eyebrow">NETWORK MANAGEMENT</span><h2 id="create-station-title">Add pickup station</h2><p>Set up station identity, contacts, operating hours and till reference.</p></div><button className="icon-button" aria-label="Close" onClick={() => setModal(null)}><X size={19} /></button></div><form onSubmit={addStation}><div className="form-grid"><label>Station code<input name="stationCode" required placeholder="e.g. NBO-01" /></label><label>Station name<input name="stationName" required placeholder="e.g. Nairobi" /></label><label>Physical address<input name="stationLocation" required placeholder="Town, neighbourhood, Kenya" /></label><label>County<input name="stationCounty" required placeholder="e.g. Nairobi County" /></label><label>Station manager<input name="stationManager" required placeholder="Full name" /></label><label>Parcel capacity<input name="stationCapacity" type="number" min="1" required placeholder="e.g. 60" /></label><label>Contact phone<input name="stationPhone" type="tel" required placeholder="+254 ..." /></label><label>Contact email<input name="stationEmail" type="email" placeholder="station@nenocourier.com" /></label><label>Operating hours<input name="operatingHours" required placeholder="e.g. Mon–Sat 8:00–20:00" /></label><label>M-Pesa Till reference<input name="mpesaTill" placeholder="Till identifier; not a credential" /></label></div><div className="modal-info"><Warehouse size={16} /><span>Bank credentials and payment secrets must only be configured in a secured backend.</span></div><div className="modal-actions"><button type="button" className="button button-outline" onClick={() => setModal(null)}>Cancel</button><button type="submit" className="button button-primary"><Plus size={16} /> Add station</button></div></form></section></div>}
       {toast && <div className="toast-message"><span><Check size={15} /></span>{toast}<button aria-label="Dismiss message" onClick={() => setToast("")}><X size={15} /></button></div>}
     </div>

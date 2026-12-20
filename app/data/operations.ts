@@ -73,6 +73,19 @@ export type Shipment = {
 
 export type ManifestStatus = "Draft" | "Dispatched" | "Arrived" | "Closed";
 
+export type DispatchVehicle = {
+  registration: string;
+  driverName: string;
+  driverPhone: string;
+};
+
+export type StationBulkAction = "receive" | "collect";
+
+export type StationBulkItem = {
+  waybill: string;
+  recipientName?: string;
+};
+
 export type DispatchManifest = {
   id: string;
   destination: string;
@@ -81,8 +94,8 @@ export type DispatchManifest = {
   driver: string;
   driverPhone?: string;
   route: string;
-  departureAt: string;
-  expectedArrival: string;
+  departureAt?: string;
+  expectedArrival?: string;
   status: ManifestStatus;
   createdAt: string;
   receivedBy?: string;

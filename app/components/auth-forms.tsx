@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { Building2, KeyRound, LoaderCircle, ShieldCheck } from "lucide-react";
+import Link from "next/link";
 import {
   bootstrapAdminAction,
   loginAction,
@@ -43,15 +44,15 @@ export function SetupAdminForm() {
   );
 }
 
-export function LoginForm({ tenantSlug }: { tenantSlug?: string }) {
+export function LoginForm({ tenantIdentifier }: { tenantIdentifier?: string }) {
   const [state, formAction, pending] = useActionState(
-    tenantSlug ? tenantLoginAction : loginAction,
+    tenantIdentifier ? tenantLoginAction : loginAction,
     initialState,
   );
 
   return (
     <form action={formAction} className="auth-form">
-      {tenantSlug && <input type="hidden" name="tenantSlug" value={tenantSlug} />}
+      {tenantIdentifier && <input type="hidden" name="tenantIdentifier" value={tenantIdentifier} />}
       <label>
         Work email
         <input name="email" type="email" autoComplete="username" maxLength={254} required />
@@ -65,6 +66,7 @@ export function LoginForm({ tenantSlug }: { tenantSlug?: string }) {
         {pending ? <LoaderCircle size={17} className="auth-spinner" /> : <KeyRound size={17} />}
         {pending ? "Signing in..." : "Sign in"}
       </button>
+      <p className="auth-setup-link"><Link href={tenantIdentifier ? `/forgot-password?tenant=${encodeURIComponent(tenantIdentifier)}` : "/forgot-password"}>Forgot password?</Link></p>
     </form>
   );
 }
@@ -79,11 +81,6 @@ export function OrganizationSignupForm() {
         <input name="organizationName" type="text" autoComplete="organization" minLength={2} maxLength={120} required />
       </label>
       <label>
-        Workspace URL name
-        <input name="slug" type="text" autoComplete="off" pattern="[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*" maxLength={50} placeholder="e.g. sunrise-express" required />
-        <small>Lowercase letters, numbers, and hyphens. This becomes your workspace identifier.</small>
-      </label>
-      <label>
         Owner full name
         <input name="ownerName" type="text" autoComplete="name" minLength={2} maxLength={120} required />
       </label>
@@ -93,12 +90,12 @@ export function OrganizationSignupForm() {
       </label>
       <label>
         Password
-        <input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required />
-        <small>Use at least 12 characters. Your account stays inactive until approval.</small>
+        <input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} />
+        <small>Set a password for a new Cargo360 account. Existing accounts keep their current password.</small>
       </label>
       <label>
         Confirm password
-        <input name="confirmPassword" type="password" autoComplete="new-password" minLength={12} maxLength={128} required />
+        <input name="confirmPassword" type="password" autoComplete="new-password" minLength={12} maxLength={128} />
       </label>
       {state.error && <p className="auth-form-error" role="alert">{state.error}</p>}
       <button className="auth-submit" type="submit" disabled={pending}>

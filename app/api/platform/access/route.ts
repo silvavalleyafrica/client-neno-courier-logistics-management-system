@@ -37,13 +37,13 @@ export async function POST(request: Request) {
       : apiJson({ error: result.error }, result.status);
   }
 
-  const tenantSlug = body.value.tenantSlug;
-  if (body.value.action !== "enter" || typeof tenantSlug !== "string") {
+  const tenantPublicId = body.value.tenantPublicId;
+  if (body.value.action !== "enter" || typeof tenantPublicId !== "string") {
     return apiJson({ error: "A valid platform access action is required." }, 400);
   }
 
-  const result = await switchPlatformAdminToTenant(tenantSlug);
+  const result = await switchPlatformAdminToTenant(tenantPublicId);
   return result.ok
-    ? apiJson({ success: true, redirectTo: `/${result.tenantSlug}/business-intelligence` })
+    ? apiJson({ success: true, redirectTo: `/${result.tenantPublicId}/business-intelligence` })
     : apiJson({ error: result.error }, result.status);
 }

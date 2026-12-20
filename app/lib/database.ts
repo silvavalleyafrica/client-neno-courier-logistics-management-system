@@ -5,7 +5,12 @@ declare global {
   var nenoDatabasePools: Map<string, Pool> | undefined;
 }
 
-const tenantMigrationVersions = ["001_logistics", "002_operational_support"];
+const tenantMigrationVersions = [
+  "001_logistics",
+  "002_operational_support",
+  "003_vehicle_driver_details",
+  "004_vehicle_employee_driver",
+];
 
 function databaseIdentity(connectionString: string) {
   const url = new URL(connectionString);

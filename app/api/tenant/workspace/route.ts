@@ -12,7 +12,12 @@ export async function GET(request: Request) {
   if (context instanceof Response) return context;
 
   try {
-    const workspace = await loadTenantWorkspace(context.database, context.user);
+    const workspace = await loadTenantWorkspace(
+      context.database,
+      context.user,
+      context.stationAssignment,
+      context.stationAssignmentError,
+    );
     return apiJson(workspace);
   } catch (error) {
     return handleApiError(error);

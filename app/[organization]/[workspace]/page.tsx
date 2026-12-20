@@ -10,6 +10,7 @@ const workspaceSlugs = new Set([
   ...modules.map((module) => module.key),
   "notifications",
   "settings",
+  "support-tickets",
 ]);
 
 export const dynamic = "force-dynamic";
@@ -22,23 +23,20 @@ export default async function OrganizationWorkspacePage({
   const { organization, workspace } = await params;
   const tenant = await getTenantWorkspaceInfo(organization);
   if (!tenant) notFound();
-  if (organization !== tenant.slug) redirect(`/${tenant.slug}/${workspace}`);
+  if (organization !== tenant.publicId) redirect(`/${tenant.publicId}/${workspace}`);
   if (!workspaceSlugs.has(workspace)) notFound();
 
   const user = await getCurrentUser();
-  if (!user) redirect(`/${tenant.slug}/login`);
-  if (user.tenantSlug !== tenant.slug) {
-    redirect(user.systemRole === "super_admin" ? "/platform-admin" : `/${tenant.slug}/login`);
-  }
+  if (!user) redirect(`/${tenant.publicId}/login`);
+  if (user.tenantPublicId !== tenant.publicId) redirect("/access");
   if (tenant.status !== "active" || user.tenantStatus !== "active" || user.membershipStatus !== "active") {
-    if (user.systemRole === "super_admin") redirect("/platform-admin");
-    redirect(`/${tenant.slug}/login`);
+    redirect("/access");
   }
 
   getTenantDatabase(tenant.slug);
   const moduleEntry = moduleByKey.get(workspace);
   const initialPage = moduleEntry?.title
-    ?? (workspace === "settings" ? "Settings" : "Notifications");
+    ?? (workspace === "settings" ? "Settings" : workspace === "support-tickets" ? "Support tickets" : "Notifications");
 
   return (
     <>

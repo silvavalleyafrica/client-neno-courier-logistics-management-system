@@ -5,8 +5,6 @@ export const dynamic = "force-dynamic";
 
 export default async function Page() {
   const user = await getCurrentUser();
-  if (user) {
-    redirect(user.systemRole === "super_admin" ? "/platform-admin" : `/${user.tenantSlug}/business-intelligence`);
-  }
+  if (user) redirect("/access");
   redirect((await isBootstrapAvailable()) ? "/setup" : "/login");
 }

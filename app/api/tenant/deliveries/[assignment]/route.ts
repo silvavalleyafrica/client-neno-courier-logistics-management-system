@@ -9,6 +9,7 @@ import {
   withTenantTransaction,
 } from "@/app/lib/tenant-api";
 import { enqueueShipmentNotice } from "@/app/lib/tenant-notifications";
+import { processTenantEmailNotifications } from "@/app/lib/notification-delivery";
 
 const deliveryStatuses = [
   "Assigned",
@@ -125,7 +126,13 @@ export async function PATCH(
       }
       return { id: current.id, status };
     });
-    return apiJson(updated);
+    try {
+      const emailNotifications = await processTenantEmailNotifications(apiContext.database);
+      return apiJson({ ...updated, emailNotifications });
+    } catch (error) {
+      console.error("Cargo360 delivery notification dispatch failed after the delivery update committed:", error);
+      return apiJson({ ...updated, emailNotifications: { sent: 0, queued: true, reason: "dispatch_error" } });
+    }
   } catch (error) {
     return handleApiError(error);
   }

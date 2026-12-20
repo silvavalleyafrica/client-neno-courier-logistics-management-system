@@ -1,8 +1,4 @@
-import { ModuleEntry, modules } from "./module-catalog";
-import {
-  allVehicleRegistrations,
-  mombasaBoundRegistrations,
-} from "./kenya";
+import { ModuleEntry } from "./module-catalog";
 
 export type ModuleRecord = {
   id: string;
@@ -17,77 +13,6 @@ export type ModuleRecord = {
   updatedAt: string;
   fields: Record<string, string>;
 };
-
-const demoStatuses: Record<string, string[]> = {
-  integrations: ["Not connected", "Needs configuration", "Not connected"],
-  payroll: ["Draft", "Pending approval", "Sample"],
-  "finance-accounting": ["Sample", "Draft", "Sample"],
-  "sales-billing": ["Draft", "Awaiting payment", "Sample"],
-  administration: ["Active", "Active", "Review required"],
-  "documents-workflows": ["Pending approval", "In progress", "Completed"],
-  procurement: ["Pending approval", "In progress", "Sample"],
-  "inventory-assets": ["In stock", "Reorder required", "Sample"],
-};
-
-const people = ["Operations team", "Station team", "Finance team"];
-const locations = ["Nairobi", "Mwea 1", "Mombasa"];
-
-function representativeAmount(module: ModuleEntry, index: number) {
-  if (["finance-accounting", "sales-billing", "payroll", "procurement"].includes(module.groupKey)) {
-    return [12500, 4800, 8600][index];
-  }
-  return 0;
-}
-
-export function createDemoRecords(): ModuleRecord[] {
-  return modules.flatMap((module) => {
-    if (module.title === "Vehicles") {
-      return allVehicleRegistrations.map((registration, index) => {
-        const mombasaBound = mombasaBoundRegistrations.includes(registration);
-        const fleetAssignment = mombasaBound ? "Mombasa-bound buses" : "General fleet";
-        return {
-          id: `${module.key}-demo-${index + 1}`,
-          moduleKey: module.key,
-          name: registration,
-          reference: registration,
-          status: "Active",
-          owner: "Fleet operations",
-          location: mombasaBound ? "Mombasa route" : "Nairobi network",
-          amount: 0,
-          notes: `Illustrative fleet record · ${fleetAssignment}.`,
-          updatedAt: "Demo data",
-          fields: {
-            vehicleType: registration,
-            route: fleetAssignment,
-            "Vehicle registration": registration,
-            "Fleet assignment": fleetAssignment,
-            "Data source": "Illustrative demo",
-            "Record type": module.title,
-            "Operational status": "Active",
-          },
-        };
-      });
-    }
-
-    return [0, 1, 2].map((index) => ({
-      id: `${module.key}-demo-${index + 1}`,
-      moduleKey: module.key,
-      name: `${module.title} — illustrative record ${String(index + 1).padStart(2, "0")}`,
-      reference: `DEMO-${module.key.slice(0, 5).toUpperCase()}-${String(index + 1).padStart(3, "0")}`,
-      status: demoStatuses[module.groupKey]?.[index] ?? ["Sample", "In progress", "Pending review"][index],
-      owner: people[index],
-      location: locations[index],
-      amount: representativeAmount(module, index),
-      notes: "Illustrative demo data only. Replace with records from your connected business system.",
-      updatedAt: "Demo data",
-      fields: {
-        "Data source": "Illustrative demo",
-        "Record type": module.title,
-        "Operational status": demoStatuses[module.groupKey]?.[index] ?? ["Sample", "In progress", "Pending review"][index],
-      },
-    }));
-  });
-}
 
 export function getRecordFields(module: ModuleEntry) {
   const common = [
@@ -108,6 +33,30 @@ export function getRecordFields(module: ModuleEntry) {
       { key: "owner", label: "Prepared by", required: true, type: "text" },
       { key: "status", label: "Status", required: true, type: "select" },
       { key: "notes", label: "Line description / accounts", required: true, type: "textarea" },
+    ];
+  }
+
+  if (module.title === "Vehicles") {
+    return [
+      { key: "name", label: "Vehicle registration", required: true, type: "text" },
+      { key: "assignedDriver", label: "Assigned driver", required: true, type: "employee-select" },
+      { key: "route", label: "Fleet assignment", required: false, type: "text" },
+      { key: "status", label: "Status", required: true, type: "select" },
+      { key: "notes", label: "Notes", required: false, type: "textarea" },
+    ];
+  }
+
+  if (module.title === "Employees") {
+    return [
+      { key: "name", label: "Full name", required: true, type: "text" },
+      { key: "reference", label: "Employee number", required: false, type: "text" },
+      { key: "jobTitle", label: "Job title", required: true, type: "text" },
+      { key: "department", label: "Department", required: true, type: "text" },
+      { key: "phone", label: "Phone number", required: true, type: "tel" },
+      { key: "email", label: "Work email", required: true, type: "email" },
+      { key: "location", label: "Work station / location", required: false, type: "text" },
+      { key: "status", label: "Employment status", required: true, type: "select" },
+      { key: "notes", label: "Notes", required: false, type: "textarea" },
     ];
   }
 
@@ -171,40 +120,26 @@ export function getRecordFields(module: ModuleEntry) {
   return common;
 }
 
-export const moduleStatuses = [
-  "Draft",
-  "Booked",
-  "Received",
-  "Processing",
-  "Sorted",
-  "Ready for dispatch",
-  "Dispatched",
-  "In transit",
-  "Arrived at destination station",
-  "Awaiting collection",
-  "Out for delivery",
-  "Delivered",
-  "Delivery attempted",
-  "Delayed",
-  "On hold",
-  "Returned",
-  "Cancelled",
-  "Lost",
-  "Damaged",
-  "Pending approval",
-  "Approved",
-  "Rejected",
-  "Awaiting payment",
-  "Paid — manually recorded",
-  "Overdue",
-  "In stock",
-  "Reorder required",
-  "Active",
-  "Inactive",
-  "Completed",
-  "Not connected",
-  "Needs configuration",
-  "Connection unverified",
-  "Failed",
-  "Sample",
-];
+const statusOptionsByGroup: Record<string, string[]> = {
+  integrations: ["Not configured", "Pending verification", "Active", "Failed", "Disabled"],
+  payroll: ["Draft", "Pending approval", "Approved", "Processed", "Paid", "Cancelled"],
+  "finance-accounting": ["Draft", "Pending approval", "Approved", "Posted", "Rejected", "Reversed"],
+  "sales-billing": ["Draft", "Issued", "Awaiting payment", "Paid — manually recorded", "Overdue", "Cancelled"],
+  administration: ["Draft", "Active", "Inactive", "Pending review", "Completed", "Archived"],
+  "documents-workflows": ["Draft", "Pending approval", "In progress", "Completed", "Rejected", "Archived"],
+  procurement: ["Draft", "Pending approval", "Approved", "Ordered", "Partially received", "Received", "Cancelled"],
+  "inventory-assets": ["In stock", "Low stock", "Reorder required", "Out of stock", "In repair", "Disposed"],
+  "human-resources": ["Draft", "Active", "On leave", "Pending approval", "Completed", "Inactive"],
+  "fleet-transport": ["Active", "Busy", "Maintenance", "Retired"],
+  "customers-crm": ["Active", "Prospect", "On hold", "Resolved", "Inactive"],
+  "reports-analytics": ["Draft", "Ready", "Completed", "Failed", "Archived"],
+};
+
+const defaultStatuses = ["Draft", "In progress", "Pending review", "Completed", "Archived"];
+
+export function getModuleStatuses(module: ModuleEntry) {
+  if (module.title === "Journal Entries") {
+    return ["Draft"];
+  }
+  return statusOptionsByGroup[module.groupKey] ?? defaultStatuses;
+}

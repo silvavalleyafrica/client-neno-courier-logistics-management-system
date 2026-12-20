@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { getTenantWorkspaceInfo } from "../../lib/platform";
 
 export default async function TrackWaybillPage({
   params,
@@ -6,5 +7,7 @@ export default async function TrackWaybillPage({
   params: Promise<{ waybill: string }>;
 }) {
   const { waybill } = await params;
-  redirect(`/neno-courier/track/${encodeURIComponent(waybill)}`);
+  const tenant = await getTenantWorkspaceInfo("neno-courier");
+  if (!tenant) throw new Error("The Neno Courier workspace is not configured.");
+  redirect(`/${tenant.publicId}/track/${encodeURIComponent(waybill)}`);
 }

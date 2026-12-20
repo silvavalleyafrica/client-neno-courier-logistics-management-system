@@ -2,8 +2,8 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Logistic360 by Silva Valley Technologies",
-    short_name: "Logistic360",
+    name: "Cargo360 by Silva Valley Technologies",
+    short_name: "Cargo360",
     description: "Multi-organization courier operations and logistics management.",
     start_url: "/",
     scope: "/",
@@ -14,7 +14,7 @@ export default function manifest(): MetadataRoute.Manifest {
     categories: ["business", "productivity"],
     icons: [
       {
-        src: "/logistic360-icon.svg",
+        src: "/cargo360-icon.svg",
         sizes: "512x512",
         type: "image/svg+xml",
         purpose: "any",

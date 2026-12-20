@@ -12,7 +12,7 @@ export default async function OrganizationTrackWaybillPage({
   const { organization, waybill } = await params;
   const tenant = await getTenantWorkspaceInfo(organization);
   if (!tenant || tenant.status !== "active") notFound();
-  if (organization !== tenant.slug) redirect(`/${tenant.slug}/track/${encodeURIComponent(waybill)}`);
+  if (organization !== tenant.publicId) redirect(`/${tenant.publicId}/track/${encodeURIComponent(waybill)}`);
 
-  return <PublicTracking key={waybill} tenantSlug={tenant.slug} tenantName={tenant.name} initialWaybill={waybill} />;
+  return <PublicTracking key={waybill} tenantPublicId={tenant.publicId} tenantName={tenant.name} initialWaybill={waybill} />;
 }

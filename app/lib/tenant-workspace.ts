@@ -12,7 +12,7 @@ import type {
   ShipmentEvent,
 } from "../data/operations";
 import type { Notice } from "./workspace-types";
-import { hasTenantPermission } from "./tenant-api";
+import { hasTenantPermission, type TenantStationAssignment } from "./tenant-api";
 import type { AuthenticatedUser } from "./auth";
 import type { Pool } from "pg";
 
@@ -27,7 +27,13 @@ function dateOnly(value: Date | string | null) {
 export async function loadTenantWorkspace(
   database: Pool,
   user: AuthenticatedUser,
+  stationAssignment: TenantStationAssignment | null = null,
+  stationAssignmentError: string | null = null,
 ) {
+  const stationScoped = user.tenantRole === "station_agent";
+  const driverScoped = user.tenantRole === "driver";
+  const employeesModuleKey = moduleByTitle.get("Employees")?.key ?? "";
+  const stationQueryValues = [stationScoped, stationAssignment?.id ?? null];
   const [
     stationsResult,
     shipmentsResult,
@@ -57,8 +63,10 @@ export async function loadTenantWorkspace(
          COUNT(sh.id) FILTER (WHERE sh.status IN ('At pickup station', 'Awaiting collection'))::INTEGER AS parcels
        FROM stations s
        LEFT JOIN shipments sh ON sh.destination_station_id = s.id
+         AND (NOT $1::BOOLEAN OR ($2::UUID IS NOT NULL AND s.id = $2))
        GROUP BY s.id
        ORDER BY s.name`,
+      stationQueryValues,
     ),
     database.query(
       `SELECT
@@ -103,7 +111,25 @@ export async function loadTenantWorkspace(
        LEFT JOIN manifest_shipments ms ON ms.shipment_id = s.id
        LEFT JOIN manifests m ON m.id = ms.manifest_id
        LEFT JOIN delivery_assignments d ON d.shipment_id = s.id
+       WHERE (
+         NOT $1::BOOLEAN
+         OR ($2::UUID IS NOT NULL AND (s.origin_station_id = $2 OR s.destination_station_id = $2))
+       )
+         AND (
+           NOT $3::BOOLEAN
+           OR EXISTS (
+             SELECT 1
+             FROM manifest_shipments driver_link
+             JOIN manifests driver_manifest ON driver_manifest.id = driver_link.manifest_id
+             JOIN vehicles driver_vehicle ON driver_vehicle.registration = driver_manifest.vehicle_registration
+             JOIN module_records driver_employee ON driver_employee.id = driver_vehicle.driver_employee_id
+             WHERE driver_link.shipment_id = s.id
+               AND driver_employee.module_key = $4
+               AND LOWER(driver_employee.fields->>'email') = LOWER($5)
+           )
+         )
        ORDER BY s.created_at DESC`,
+       [...stationQueryValues, driverScoped, employeesModuleKey, user.email],
     ),
     database.query(
       `SELECT
@@ -114,7 +140,11 @@ export async function loadTenantWorkspace(
          e.actor_name,
          e.created_at
        FROM shipment_events e
+       JOIN shipments s ON s.id = e.shipment_id
+       WHERE NOT $1::BOOLEAN
+          OR ($2::UUID IS NOT NULL AND (s.origin_station_id = $2 OR s.destination_station_id = $2))
        ORDER BY e.created_at DESC`,
+      stationQueryValues,
     ),
     database.query(
       `SELECT
@@ -140,8 +170,36 @@ export async function loadTenantWorkspace(
        JOIN stations station ON station.id = m.destination_station_id
        LEFT JOIN manifest_shipments ms ON ms.manifest_id = m.id
        LEFT JOIN shipments sh ON sh.id = ms.shipment_id
+       WHERE (
+         NOT $1::BOOLEAN
+         OR (
+           $2::UUID IS NOT NULL
+           AND (
+             m.destination_station_id = $2
+             OR EXISTS (
+               SELECT 1
+               FROM manifest_shipments scoped_ms
+               JOIN shipments scoped_sh ON scoped_sh.id = scoped_ms.shipment_id
+               WHERE scoped_ms.manifest_id = m.id
+                 AND scoped_sh.origin_station_id = $2
+             )
+           )
+         )
+       )
+         AND (
+           NOT $3::BOOLEAN
+           OR EXISTS (
+             SELECT 1
+             FROM vehicles driver_vehicle
+             JOIN module_records driver_employee ON driver_employee.id = driver_vehicle.driver_employee_id
+             WHERE driver_vehicle.registration = m.vehicle_registration
+               AND driver_employee.module_key = $4
+               AND LOWER(driver_employee.fields->>'email') = LOWER($5)
+           )
+         )
        GROUP BY m.id, station.name
        ORDER BY m.created_at DESC`,
+      [...stationQueryValues, driverScoped, employeesModuleKey, user.email],
     ),
     database.query(
       `SELECT
@@ -160,7 +218,10 @@ export async function loadTenantWorkspace(
        FROM delivery_assignments d
        JOIN shipments sh ON sh.id = d.shipment_id
        LEFT JOIN riders r ON r.id = d.rider_id
+       WHERE NOT $1::BOOLEAN
+          OR ($2::UUID IS NOT NULL AND (sh.origin_station_id = $2 OR sh.destination_station_id = $2))
        ORDER BY d.created_at DESC`,
+      stationQueryValues,
     ),
     hasTenantPermission(user, "finance:read")
       ? database.query(
@@ -204,9 +265,27 @@ export async function loadTenantWorkspace(
        ORDER BY updated_at DESC`,
     ),
     database.query(
-      `SELECT registration, route_group, status, notes, updated_at
-       FROM vehicles
-       ORDER BY registration`,
+      `SELECT
+         vehicle.registration,
+         vehicle.route_group,
+         vehicle.status,
+         vehicle.notes,
+         COALESCE(driver_employee.name, vehicle.default_driver_name) AS default_driver_name,
+         COALESCE(driver_employee.fields->>'phone', vehicle.default_driver_phone) AS default_driver_phone,
+         vehicle.driver_employee_id,
+         LOWER(driver_employee.status) AS driver_employee_status,
+         driver_employee.fields->>'jobTitle' AS driver_job_title,
+         driver_employee.fields->>'email' AS driver_email,
+         vehicle.updated_at,
+         NOT EXISTS (
+           SELECT 1
+           FROM manifests manifest
+           WHERE manifest.vehicle_registration = vehicle.registration
+             AND manifest.status IN ('Draft', 'Dispatched')
+         ) AS available
+       FROM vehicles vehicle
+       LEFT JOIN module_records driver_employee ON driver_employee.id = vehicle.driver_employee_id
+       ORDER BY vehicle.registration`,
     ),
   ]);
 
@@ -353,7 +432,12 @@ export async function loadTenantWorkspace(
         moduleKey: vehiclesModuleKey,
         name: vehicle.registration,
         reference: vehicle.registration,
-        status: vehicle.status === "active" ? "Active" : vehicle.status,
+        status: ({
+          active: "Active",
+          busy: "Busy",
+          maintenance: "Maintenance",
+          retired: "Retired",
+        } as Record<string, string>)[vehicle.status] ?? vehicle.status,
         owner: "Fleet operations",
         location: vehicle.route_group,
         amount: 0,
@@ -364,6 +448,11 @@ export async function loadTenantWorkspace(
           route: vehicle.route_group,
           "Vehicle registration": vehicle.registration,
           "Fleet assignment": vehicle.route_group,
+          assignedDriver: vehicle.driver_employee_id ?? "",
+          driverPhone: vehicle.default_driver_phone ?? "",
+          driverEmployeeId: vehicle.driver_employee_id ?? "",
+          "Default driver": vehicle.default_driver_name ?? "",
+          "Driver phone": vehicle.default_driver_phone ?? "",
           "Operational status": vehicle.status,
         },
       });
@@ -371,12 +460,31 @@ export async function loadTenantWorkspace(
   }
 
   return {
-    stations,
-    shipments,
-    notices,
-    moduleRecords,
-    cashflowEntries,
+    stations: driverScoped ? [] : stations,
+    shipments: driverScoped
+      ? shipments.filter((shipment) => manifestsResult.rows.some((manifest) =>
+        manifest.shipment_ids.includes(shipment.id)))
+      : shipments,
+    notices: driverScoped ? [] : notices,
+    moduleRecords: driverScoped ? [] : moduleRecords,
+    cashflowEntries: driverScoped ? [] : cashflowEntries,
     manifests,
-    deliveries,
+    deliveries: driverScoped ? [] : deliveries,
+    currentStation: driverScoped ? null : stationAssignment,
+    stationAssignmentError: driverScoped ? null : stationAssignmentError,
+    vehicles: driverScoped ? [] : vehiclesResult.rows
+      .filter((row) => row.status === "active"
+        && row.available
+        && row.driver_employee_id
+        && row.driver_employee_status === "active"
+        && row.driver_job_title?.toLowerCase().includes("driver")
+        && row.driver_email
+        && row.default_driver_name
+        && row.default_driver_phone)
+      .map((row) => ({
+        registration: row.registration,
+        driverName: row.default_driver_name ?? "",
+        driverPhone: row.default_driver_phone ?? "",
+      })),
   };
 }

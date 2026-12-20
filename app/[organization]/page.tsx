@@ -20,17 +20,15 @@ export default async function WorkspacePage({
   const user = await getCurrentUser();
   const tenant = await getTenantWorkspaceInfo(organization);
   if (tenant) {
-    if (user?.tenantSlug === tenant.slug && tenant.status === "active") {
-      redirect(`/${tenant.slug}/business-intelligence`);
+    if (organization !== tenant.publicId) redirect(`/${tenant.publicId}`);
+    if (user?.tenantPublicId === tenant.publicId && tenant.status === "active") {
+      redirect(`/${tenant.publicId}/${user.tenantRole === "driver" ? "driver-portal" : "business-intelligence"}`);
     }
-    if (user?.systemRole === "super_admin") redirect("/platform-admin");
-    redirect(`/${tenant.slug}/login`);
+    if (user) redirect("/access");
+    redirect(`/${tenant.publicId}/login`);
   }
 
   if (!workspaceSlugs.has(organization)) notFound();
-  if (!user) redirect("/neno-courier/login");
-  if (user.systemRole === "super_admin" && (user.tenantStatus !== "active" || user.membershipStatus !== "active")) {
-    redirect("/platform-admin");
-  }
-  redirect(`/${user.tenantSlug}/${organization}`);
+  if (!user) redirect("/login");
+  redirect("/access");
 }

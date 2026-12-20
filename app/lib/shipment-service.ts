@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
+import { getCountries, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js";
 import { moduleByTitle } from "../data/module-catalog";
 import type { AuthenticatedUser } from "./auth";
 import {
@@ -16,6 +17,7 @@ const paymentStatuses = [
 ] as const;
 
 const deliveryMethods = ["Station pickup", "Home delivery"] as const;
+const supportedPhoneCountries = new Set<string>(getCountries());
 
 export type NewShipmentInput = {
   sender: string;
@@ -60,6 +62,30 @@ function validDate(value: unknown, label: string) {
     throw new TenantApiError(`${label} must be a valid calendar date.`);
   }
   return date;
+}
+
+function isPhoneCountry(value: string): value is CountryCode {
+  return supportedPhoneCountries.has(value);
+}
+
+function normalizedPhone(value: unknown, countryValue: unknown, label: string) {
+  const phone = optionalText(value, 40);
+  if (!phone) return null;
+
+  const country = countryValue === undefined || countryValue === null || countryValue === ""
+    ? "KE"
+    : typeof countryValue === "string" && isPhoneCountry(countryValue)
+      ? countryValue
+      : null;
+  if (!country) {
+    throw new TenantApiError(`${label} country is not supported.`);
+  }
+
+  const parsed = parsePhoneNumberFromString(phone, country);
+  if (!parsed || !parsed.isValid()) {
+    throw new TenantApiError(`${label} must be a valid phone number.`);
+  }
+  return parsed.number;
 }
 
 export function parseShipmentInput(value: Record<string, unknown>): NewShipmentInput {
@@ -126,10 +152,10 @@ export function parseShipmentInput(value: Record<string, unknown>): NewShipmentI
     paymentMethod: optionalText(value.paymentMethod, 80),
     paymentStatus: paymentStatus as (typeof paymentStatuses)[number],
     internalNotes: optionalText(value.internalNotes, 2000),
-    senderPhone: optionalText(value.senderPhone, 40),
+    senderPhone: normalizedPhone(value.senderPhone, value.senderPhoneCountry, "Sender phone"),
     senderEmail: optionalText(value.senderEmail, 254),
     senderAddress: optionalText(value.senderAddress, 500),
-    recipientPhone: optionalText(value.recipientPhone, 40),
+    recipientPhone: normalizedPhone(value.recipientPhone, value.recipientPhoneCountry, "Recipient phone"),
     recipientEmail: optionalText(value.recipientEmail, 254),
     deliveryAddress: optionalText(value.deliveryAddress, 500),
   };

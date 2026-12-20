@@ -1,4 +1,5 @@
 import { moduleByKey } from "@/app/data/module-catalog";
+import { assertUniqueEmployeeEmail, employeeContactFields, loadActiveDriverEmployee } from "@/app/lib/tenant-employees";
 import {
   apiJson,
   handleApiError,
@@ -42,6 +43,7 @@ function parseVehicle(input: Record<string, unknown>, fields: Record<string, str
   return {
     registration,
     routeGroup: optionalText(fields["Fleet assignment"] ?? fields.route ?? input.location, 160) ?? "Kenya network",
+    driverEmployeeId: requiredText(fields.assignedDriver ?? fields.driverEmployeeId, "Assigned driver", 100),
     status,
     notes: optionalText(input.notes, 2000),
   };
@@ -69,6 +71,7 @@ export async function PATCH(
       const originalRegistration = decodeURIComponent(recordId.slice("vehicle-".length));
       const vehicle = parseVehicle(input, fields);
       const updated = await withTenantTransaction(apiContext.database, async (client) => {
+        const driver = await loadActiveDriverEmployee(client, vehicle.driverEmployeeId);
         const used = await client.query<{ used: boolean }>(
           `SELECT EXISTS (
              SELECT 1 FROM manifests WHERE vehicle_registration = $1
@@ -80,10 +83,26 @@ export async function PATCH(
         }
         const result = await client.query(
           `UPDATE vehicles
-           SET registration = $2, route_group = $3, status = $4, notes = $5, updated_at = NOW()
+           SET registration = $2,
+               route_group = $3,
+               status = $4,
+               notes = $5,
+               default_driver_name = $6,
+               default_driver_phone = $7,
+               driver_employee_id = $8,
+               updated_at = NOW()
            WHERE registration = $1
            RETURNING registration`,
-          [originalRegistration, vehicle.registration, vehicle.routeGroup, vehicle.status, vehicle.notes],
+          [
+            originalRegistration,
+            vehicle.registration,
+            vehicle.routeGroup,
+            vehicle.status,
+            vehicle.notes,
+            driver.name,
+            driver.phone,
+            vehicle.driverEmployeeId,
+          ],
         );
         if (!result.rows[0]) throw new TenantApiError("Vehicle was not found.", 404);
         return { id: `vehicle-${vehicle.registration}` };
@@ -100,6 +119,10 @@ export async function PATCH(
       ? 0
       : positiveAmount(input.amount, "Record amount", true);
     const notes = optionalText(input.notes, 5000) ?? "";
+    if (moduleEntry.title === "Employees") {
+      const { email } = employeeContactFields(fields);
+      await assertUniqueEmployeeEmail(apiContext.database, email, recordId);
+    }
     const result = await apiContext.database.query(
       `UPDATE module_records
        SET module_key = $2,
@@ -162,6 +185,14 @@ export async function DELETE(
         return { id: recordId };
       });
       return apiJson(result);
+    }
+
+    const assignedVehicle = await apiContext.database.query<{ registration: string }>(
+      "SELECT registration FROM vehicles WHERE driver_employee_id = $1 LIMIT 1",
+      [recordId],
+    );
+    if (assignedVehicle.rows[0]) {
+      throw new TenantApiError(`This employee is assigned to vehicle ${assignedVehicle.rows[0].registration}. Reassign the vehicle before removing the employee.`, 409);
     }
 
     const deleted = await apiContext.database.query(

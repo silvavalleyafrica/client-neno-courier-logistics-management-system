@@ -16,6 +16,13 @@ export type TenantPermission =
 export type TenantApiContext = {
   user: AuthenticatedUser;
   database: ReturnType<typeof getTenantDatabase>;
+  stationAssignment: TenantStationAssignment | null;
+  stationAssignmentError: string | null;
+};
+
+export type TenantStationAssignment = {
+  id: string;
+  name: string;
 };
 
 export class TenantApiError extends Error {
@@ -56,13 +63,17 @@ const rolePermissions: Record<string, Set<TenantPermission>> = {
   station_agent: new Set<TenantPermission>([
     "workspace:read",
     "shipments:write",
-    "stations:write",
+    "manifests:write",
     "notifications:write",
   ]),
   rider: new Set<TenantPermission>([
     "workspace:read",
     "deliveries:write",
     "notifications:write",
+  ]),
+  driver: new Set<TenantPermission>([
+    "workspace:read",
+    "manifests:write",
   ]),
   viewer: new Set<TenantPermission>(["workspace:read", "finance:read"]),
 };
@@ -121,10 +132,34 @@ export async function requireTenantApiContext(
     return apiJson({ error: "You do not have permission to perform this action." }, 403);
   }
 
-  return {
-    user,
-    database: getTenantDatabase(user.tenantSlug),
-  };
+  const database = getTenantDatabase(user.tenantSlug);
+  let stationAssignment: TenantStationAssignment | null = null;
+  let stationAssignmentError: string | null = null;
+
+  if (user.tenantRole === "station_agent") {
+    const assignments = await database.query<TenantStationAssignment>(
+      `SELECT station.id, station.name
+       FROM station_staff staff
+       JOIN stations station ON station.id = staff.station_id
+       WHERE staff.platform_user_id = $1 AND staff.status = 'active'
+       ORDER BY station.name`,
+      [user.id],
+    );
+    if (assignments.rows.length === 1) {
+      stationAssignment = assignments.rows[0];
+    } else if (assignments.rows.length > 1) {
+      stationAssignmentError = "This account is assigned to more than one station. Ask an administrator to correct the assignment.";
+    }
+
+    if (permission !== "workspace:read" && !stationAssignment) {
+      return apiJson({
+        error: stationAssignmentError
+          ?? "This account must be assigned to a station before it can perform operational actions.",
+      }, 403);
+    }
+  }
+
+  return { user, database, stationAssignment, stationAssignmentError };
 }
 
 export async function readJsonBody(request: Request, maximumBytes = 1_000_000) {

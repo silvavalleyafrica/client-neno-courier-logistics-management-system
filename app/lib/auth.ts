@@ -25,6 +25,7 @@ export type AuthenticatedUser = {
   email: string;
   systemRole: "super_admin" | "platform_support" | "none";
   tenantId: string;
+  tenantPublicId: string;
   tenantName: string;
   tenantSlug: string;
   tenantRole: string;
@@ -235,7 +236,7 @@ async function recordFailedLogin(email: string) {
   );
 }
 
-export async function loginUser(email: string, password: string, tenantSlug: string | null = null) {
+export async function loginUser(email: string, password: string, tenantIdentifier: string | null = null) {
   if (await isLoginLocked(email)) return false;
 
   const result = await getMasterDatabase().query<{
@@ -246,6 +247,7 @@ export async function loginUser(email: string, password: string, tenantSlug: str
     system_role: AuthenticatedUser["systemRole"];
     user_status: string;
     tenant_id: string;
+    tenant_public_id: string;
     tenant_slug: string;
     tenant_status: string;
     membership_role: string;
@@ -259,20 +261,44 @@ export async function loginUser(email: string, password: string, tenantSlug: str
        u.system_role,
        u.status AS user_status,
        t.id AS tenant_id,
+       t.public_id AS tenant_public_id,
        t.slug AS tenant_slug,
        t.status AS tenant_status,
-       m.role AS membership_role,
-       m.status AS membership_status
+       t.role AS membership_role,
+       t.membership_status
      FROM platform_users u
-     JOIN tenant_memberships m ON m.user_id = u.id
-     JOIN tenants t ON t.id = m.tenant_id
-     WHERE LOWER(u.email) = $1
-       AND (
-         ($2::text IS NULL AND u.system_role = 'super_admin' AND t.slug = 'neno-courier')
-         OR ($2::text IS NOT NULL AND t.slug = $2 AND u.system_role = 'none')
+     JOIN LATERAL (
+       SELECT
+         tenant.id,
+         tenant.public_id,
+         tenant.slug,
+         tenant.status,
+         membership.role,
+         membership.status AS membership_status
+       FROM tenants tenant
+       LEFT JOIN tenant_memberships membership
+         ON membership.user_id = u.id AND membership.tenant_id = tenant.id
+       WHERE (
+         $2::TEXT IS NULL
+         AND (
+           u.system_role IN ('super_admin', 'platform_support')
+           OR (u.system_role = 'none' AND membership.id IS NOT NULL)
+         )
+       ) OR (
+         $2::TEXT IS NOT NULL
+         AND (tenant.public_id::TEXT = $2 OR tenant.slug = $2 OR tenant.id::TEXT = $2)
+         AND tenant.status = 'active'
+         AND membership.status = 'active'
        )
+       ORDER BY
+         CASE WHEN tenant.status = 'active' AND membership.status = 'active' THEN 0 ELSE 1 END,
+         CASE WHEN tenant.slug = 'neno-courier' THEN 0 ELSE 1 END,
+         membership.created_at
+       LIMIT 1
+     ) t ON TRUE
+     WHERE LOWER(u.email) = $1
      LIMIT 1`,
-    [email, tenantSlug],
+    [email, tenantIdentifier],
   );
   const user = result.rows[0];
   const validPassword = user
@@ -283,7 +309,7 @@ export async function loginUser(email: string, password: string, tenantSlug: str
     !user
     || !validPassword
     || user.user_status !== "active"
-    || (user.system_role !== "super_admin"
+    || (tenantIdentifier !== null
       && (user.tenant_status !== "active" || user.membership_status !== "active"))
   ) {
     await recordFailedLogin(email);
@@ -311,7 +337,10 @@ export async function loginUser(email: string, password: string, tenantSlug: str
     client.release();
   }
 
-  return { systemRole: user.system_role, tenantSlug: user.tenant_slug };
+  return {
+    systemRole: user.system_role,
+    tenantPublicId: user.tenant_public_id,
+  };
 }
 
 export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
@@ -326,17 +355,20 @@ export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
        u.email,
        u.system_role AS "systemRole",
        t.id AS "tenantId",
+       t.public_id AS "tenantPublicId",
        t.name AS "tenantName",
        t.slug AS "tenantSlug",
        CASE
          WHEN m.role IS NOT NULL THEN m.role
          WHEN s.platform_access THEN 'tenant_owner'
+         WHEN u.system_role = 'platform_support' THEN 'platform_support'
          ELSE 'viewer'
        END AS "tenantRole",
        t.status AS "tenantStatus",
        CASE
          WHEN m.status IS NOT NULL THEN m.status
          WHEN s.platform_access THEN 'active'
+         WHEN u.system_role = 'platform_support' THEN 'active'
          ELSE 'suspended'
        END AS "membershipStatus",
        s.platform_access AS "platformAccess"
@@ -350,8 +382,8 @@ export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
        AND s.expires_at > NOW()
        AND u.status = 'active'
        AND (
-         u.system_role = 'super_admin'
-         OR (m.status = 'active' AND t.status = 'active')
+         u.system_role IN ('super_admin', 'platform_support')
+         OR m.user_id IS NOT NULL
        )`,
     [hashSessionToken(token)],
   );
@@ -360,7 +392,7 @@ export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
 }
 
 export type PlatformTenantAccessResult =
-  | { ok: true; tenantSlug: string }
+  | { ok: true; tenantPublicId: string }
   | { ok: false; status: 400 | 401 | 403 | 404 | 409; error: string };
 
 async function replacePlatformAdminSession(
@@ -377,7 +409,7 @@ async function replacePlatformAdminSession(
   const pool = getMasterDatabase();
   const client = await pool.connect();
   let newSession: Awaited<ReturnType<typeof insertSession>> | null = null;
-  let tenantSlug = "";
+  let tenantPublicId = "";
 
   try {
     await client.query("BEGIN");
@@ -399,15 +431,15 @@ async function replacePlatformAdminSession(
       return null;
     }
 
-    const tenant = await client.query<{ slug: string; status: string }>(
-      "SELECT slug, status FROM tenants WHERE id = $1",
+    const tenant = await client.query<{ public_id: string; status: string }>(
+      "SELECT public_id, status FROM tenants WHERE id = $1",
       [tenantId],
     );
     if (!tenant.rows[0]) {
       await client.query("ROLLBACK");
       return null;
     }
-    tenantSlug = tenant.rows[0].slug;
+    tenantPublicId = tenant.rows[0].public_id;
 
     await client.query(
       "UPDATE auth_sessions SET revoked_at = NOW() WHERE token_hash = $1",
@@ -441,34 +473,39 @@ async function replacePlatformAdminSession(
 
   if (!newSession) return null;
   await setSessionCookie(newSession.token, newSession.expiresAt);
-  return tenantSlug;
+  return tenantPublicId;
 }
 
 export async function switchPlatformAdminToTenant(
-  tenantSlug: string,
+  tenantPublicId: string,
 ): Promise<PlatformTenantAccessResult> {
   const user = await getCurrentUser();
   if (!user) return { ok: false, status: 401, error: "Authentication required." };
   if (user.systemRole !== "super_admin") {
     return { ok: false, status: 403, error: "Platform administrator access is required." };
   }
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tenantSlug)) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(tenantPublicId)
+  ) {
     return { ok: false, status: 400, error: "A valid organization is required." };
   }
 
   const database = getMasterDatabase();
   const tenantResult = await database.query<{
     id: string;
+    slug: string;
     database_env_key: string;
     status: string;
-  }>("SELECT id, database_env_key, status FROM tenants WHERE slug = $1", [tenantSlug]);
+  }>(
+    "SELECT id, slug, database_env_key, status FROM tenants WHERE public_id::text = $1",
+    [tenantPublicId],
+  );
   const tenant = tenantResult.rows[0];
   if (!tenant) return { ok: false, status: 404, error: "Organization not found." };
   if (tenant.status !== "active") {
     return { ok: false, status: 409, error: "Only active organizations can be opened." };
   }
 
-  const expectedEnvKey = tenantDatabaseEnvKey(tenantSlug);
+  const expectedEnvKey = tenantDatabaseEnvKey(tenant.slug);
   if (tenant.database_env_key !== expectedEnvKey) {
     return {
       ok: false,
@@ -476,7 +513,7 @@ export async function switchPlatformAdminToTenant(
       error: `Organization database configuration must use ${expectedEnvKey}.`,
     };
   }
-  const readiness = await checkTenantDatabaseReadiness(tenantSlug);
+  const readiness = await checkTenantDatabaseReadiness(tenant.slug);
   if (!readiness.ready) {
     return {
       ok: false,
@@ -494,7 +531,7 @@ export async function switchPlatformAdminToTenant(
   if (!switchedTenant) {
     return { ok: false, status: 401, error: "Your platform session has expired. Sign in again." };
   }
-  return { ok: true, tenantSlug: switchedTenant };
+  return { ok: true, tenantPublicId: switchedTenant };
 }
 
 export async function returnToPlatformAdminSession(): Promise<PlatformTenantAccessResult> {
@@ -506,10 +543,12 @@ export async function returnToPlatformAdminSession(): Promise<PlatformTenantAcce
 
   const home = await getMasterDatabase().query<{
     id: string;
+    public_id: string;
     has_active_membership: boolean;
   }>(
     `SELECT
        t.id,
+       t.public_id,
        COALESCE(m.status = 'active', FALSE) AS has_active_membership
      FROM tenants t
      LEFT JOIN tenant_memberships m
@@ -531,7 +570,50 @@ export async function returnToPlatformAdminSession(): Promise<PlatformTenantAcce
   if (!returnedTenant) {
     return { ok: false, status: 401, error: "Your platform session has expired. Sign in again." };
   }
-  return { ok: true, tenantSlug: returnedTenant };
+  return { ok: true, tenantPublicId: returnedTenant };
+}
+
+export async function selectUserWorkspace(userId: string, tenantPublicId: string) {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(sessionCookieName)?.value;
+  if (!token) return false;
+  const client = await getMasterDatabase().connect();
+  try {
+    await client.query("BEGIN");
+    const selected = await client.query<{ tenant_id: string }>(
+      `UPDATE auth_sessions session
+       SET tenant_id = tenant.id, platform_access = FALSE
+       FROM tenants tenant
+       JOIN tenant_memberships membership ON membership.tenant_id = tenant.id
+       WHERE session.token_hash = $1
+         AND session.user_id = $2
+         AND session.revoked_at IS NULL
+         AND session.expires_at > NOW()
+         AND tenant.public_id::TEXT = $3
+         AND tenant.status = 'active'
+         AND membership.user_id = session.user_id
+         AND membership.status = 'active'
+       RETURNING tenant.id AS tenant_id`,
+      [hashSessionToken(token), userId, tenantPublicId],
+    );
+    if (!selected.rows[0]) {
+      await client.query("ROLLBACK");
+      return false;
+    }
+    await client.query(
+      `INSERT INTO platform_audit_events
+         (id, actor_user_id, tenant_id, event_type, entity_type, entity_id)
+       VALUES ($1, $2, $3, 'auth.workspace.selected', 'tenant', $4)`,
+      [randomUUID(), userId, selected.rows[0].tenant_id, selected.rows[0].tenant_id],
+    );
+    await client.query("COMMIT");
+    return true;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export async function logoutCurrentSession() {

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { moduleByKey } from "@/app/data/module-catalog";
+import { assertUniqueEmployeeEmail, employeeContactFields, loadActiveDriverEmployee } from "@/app/lib/tenant-employees";
 import {
   apiJson,
   handleApiError,
@@ -45,6 +46,7 @@ function vehicleRecord(input: Record<string, unknown>, fields: Record<string, st
   return {
     registration,
     routeGroup: optionalText(fields["Fleet assignment"] ?? fields.route ?? input.location, 160) ?? "Kenya network",
+    driverEmployeeId: requiredText(fields.assignedDriver ?? fields.driverEmployeeId, "Assigned driver", 100),
     status: vehicleStatus(requiredText(input.status, "Vehicle status", 40)),
     notes: optionalText(input.notes, 2000),
   };
@@ -69,6 +71,7 @@ export async function POST(request: Request) {
     if (moduleEntry.title === "Vehicles") {
       const vehicle = vehicleRecord(input, fields);
       const saved = await withTenantTransaction(context.database, async (client) => {
+        const driver = await loadActiveDriverEmployee(client, vehicle.driverEmployeeId);
         const existing = await client.query(
           "SELECT registration FROM vehicles WHERE registration = $1",
           [vehicle.registration],
@@ -77,9 +80,19 @@ export async function POST(request: Request) {
           throw new TenantApiError("That vehicle registration is already in the fleet.", 409);
         }
         await client.query(
-          `INSERT INTO vehicles (registration, route_group, status, notes)
-           VALUES ($1, $2, $3, $4)`,
-          [vehicle.registration, vehicle.routeGroup, vehicle.status, vehicle.notes],
+          `INSERT INTO vehicles (
+             registration, route_group, status, notes, default_driver_name, default_driver_phone,
+             driver_employee_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            vehicle.registration,
+            vehicle.routeGroup,
+            vehicle.status,
+            vehicle.notes,
+            driver.name,
+            driver.phone,
+            vehicle.driverEmployeeId,
+          ],
         );
         return { id: `vehicle-${vehicle.registration}`, name: vehicle.registration };
       });
@@ -96,6 +109,11 @@ export async function POST(request: Request) {
       : positiveAmount(input.amount, "Record amount", true);
     const notes = optionalText(input.notes, 5000) ?? "";
     const id = randomUUID();
+
+    if (moduleEntry.title === "Employees") {
+      const { email } = employeeContactFields(fields);
+      await assertUniqueEmployeeEmail(context.database, email);
+    }
 
     await context.database.query(
       `INSERT INTO module_records

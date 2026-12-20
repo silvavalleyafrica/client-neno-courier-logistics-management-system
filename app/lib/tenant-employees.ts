@@ -1,0 +1,56 @@
+import type { Pool, PoolClient } from "pg";
+import { moduleByTitle } from "@/app/data/module-catalog";
+import { TenantApiError, requiredText } from "./tenant-api";
+
+export function employeeContactFields(fields: Record<string, string>) {
+  const email = requiredText(fields.email, "Work email", 254).toLowerCase();
+  const phone = requiredText(fields.phone, "Phone number", 40);
+  const jobTitle = requiredText(fields.jobTitle, "Job title", 120);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new TenantApiError("Enter a valid work email address.");
+  }
+  return { email, phone, jobTitle };
+}
+
+export async function assertUniqueEmployeeEmail(
+  database: Pool | PoolClient,
+  email: string,
+  excludedEmployeeId?: string,
+) {
+  const employeesModuleKey = moduleByTitle.get("Employees")?.key;
+  const duplicate = await database.query(
+    `SELECT 1
+     FROM module_records
+     WHERE module_key = $1
+       AND LOWER(fields->>'email') = LOWER($2)
+       AND ($3::TEXT IS NULL OR id <> $3)
+     LIMIT 1`,
+    [employeesModuleKey, email, excludedEmployeeId ?? null],
+  );
+  if (duplicate.rows[0]) {
+    throw new TenantApiError("That work email is already used by another employee.", 409);
+  }
+}
+
+export async function loadActiveDriverEmployee(client: PoolClient, employeeId: string) {
+  const employeesModuleKey = moduleByTitle.get("Employees")?.key;
+  const result = await client.query<{
+    name: string;
+    status: string;
+    fields: Record<string, string>;
+  }>(
+    `SELECT name, status, fields
+     FROM module_records
+     WHERE id = $1 AND module_key = $2
+     FOR SHARE`,
+    [employeeId, employeesModuleKey],
+  );
+  const employee = result.rows[0];
+  if (!employee || employee.status.toLowerCase() !== "active"
+    || !employee.fields.jobTitle?.toLowerCase().includes("driver")
+    || !employee.fields.email?.trim()
+    || !employee.fields.phone?.trim()) {
+    throw new TenantApiError("Choose an active HR employee with a driver job title, work email, and phone number.");
+  }
+  return { name: employee.name, phone: employee.fields.phone.trim() };
+}

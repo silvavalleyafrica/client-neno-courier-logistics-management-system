@@ -53,45 +53,6 @@ export type KenyaStation = {
   mpesaTill?: string;
 };
 
-export const initialStations: KenyaStation[] = [
-  "Nairobi",
-  "Ruiru",
-  "Thika",
-  "Mwea 1",
-  "Mwea 2",
-  "Mwea 3",
-  "Mwea 4",
-  "Embu Main",
-  "Embu Stage",
-  "Siakago",
-  "Voi",
-  "Kitui",
-  "Kaewa",
-  "Kabati",
-  "Kanyonyo",
-  "Mtwapa",
-  "Mombasa",
-  "Kilifi",
-  "Malindi",
-  "Karurumo",
-  "Ishiara",
-  "Runyenjes",
-  "Kathwana",
-  "Tunyai",
-  "Mitunguu",
-  "Chuka",
-  "Nkubu",
-  "Meru",
-].map((name) => ({
-  name,
-  location: `${name}, Kenya`,
-  parcels: 0,
-  capacity: 50,
-  manager: "Station team",
-  status: "Open",
-  operatingHours: "Hours not configured",
-}));
-
 export const generalFleetRegistrations = [
   "KCT 227A",
   "KDP 674P",
@@ -144,46 +105,3 @@ export type CashflowEntry = {
   reference: string;
   description: string;
 };
-
-export const initialCashflowEntries: CashflowEntry[] = [
-  {
-    id: "cashflow-demo-income-1",
-    type: "Income",
-    category: "Shipment charges",
-    amount: 88500,
-    date: "2026-12-18",
-    station: "Nairobi",
-    reference: "DEMO-INC-001",
-    description: "Illustrative shipment income",
-  },
-  {
-    id: "cashflow-demo-income-2",
-    type: "Income",
-    category: "Delivery fees",
-    amount: 16750,
-    date: "2026-12-18",
-    station: "Mombasa",
-    reference: "DEMO-INC-002",
-    description: "Illustrative delivery fees",
-  },
-  {
-    id: "cashflow-demo-income-3",
-    type: "Income",
-    category: "Other income",
-    amount: 2500,
-    date: "2026-12-18",
-    station: "Embu Main",
-    reference: "DEMO-INC-003",
-    description: "Illustrative other income",
-  },
-  ...expenseCategories.map((category, index) => ({
-    id: `cashflow-demo-expense-${index + 1}`,
-    type: "Expense" as const,
-    category,
-    amount: [1200, 3500, 2400, 850, 6800, 28000, 900, 2400][index],
-    date: "2026-12-18",
-    station: ["Nairobi", "Mombasa", "Thika", "Embu Main", "Mombasa", "Nairobi", "Ruiru", "Mwea 1"][index],
-    reference: `DEMO-EXP-${String(index + 1).padStart(3, "0")}`,
-    description: `Illustrative ${category.toLowerCase()} expense`,
-  })),
-];

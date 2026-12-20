@@ -17,11 +17,11 @@ type TrackingResult = {
 
 export default function PublicTracking({
   initialWaybill = "",
-  tenantSlug = "neno-courier",
+  tenantPublicId,
   tenantName = "Neno Courier",
 }: {
   initialWaybill?: string;
-  tenantSlug?: string;
+  tenantPublicId: string;
   tenantName?: string;
 }) {
   const router = useRouter();
@@ -33,7 +33,7 @@ export default function PublicTracking({
   useEffect(() => {
     if (!initialWaybill) return;
     let active = true;
-    fetch(`/api/tracking/${encodeURIComponent(tenantSlug)}/${encodeURIComponent(initialWaybill)}`, { cache: "no-store" })
+    fetch(`/api/tracking/${encodeURIComponent(tenantPublicId)}/${encodeURIComponent(initialWaybill)}`, { cache: "no-store" })
       .then(async (response) => {
         const payload = await response.json() as TrackingResult | { error?: string };
         if (!response.ok) {
@@ -50,7 +50,7 @@ export default function PublicTracking({
     return () => {
       active = false;
     };
-  }, [initialWaybill, tenantSlug]);
+  }, [initialWaybill, tenantPublicId]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -59,14 +59,14 @@ export default function PublicTracking({
       setError("Enter your waybill number.");
       return;
     }
-    router.push(`/${tenantSlug}/track/${encodeURIComponent(normalized)}`);
+    router.push(`/${tenantPublicId}/track/${encodeURIComponent(normalized)}`);
   }
 
   return (
     <main className="public-tracking-page">
       <header className="public-tracking-header">
-        <Link href={`/${tenantSlug}/login`} className="public-tracking-brand"><span>{tenantName.charAt(0).toUpperCase()}</span><strong>{tenantName}<small>COURIER WORKSPACE</small></strong></Link>
-        <Link href={`/${tenantSlug}/login`} className="public-tracking-login">Staff sign in <ArrowRight size={15} /></Link>
+        <Link href={`/${tenantPublicId}/login`} className="public-tracking-brand"><span>{tenantName.charAt(0).toUpperCase()}</span><strong>{tenantName}<small>COURIER WORKSPACE</small></strong></Link>
+        <Link href={`/${tenantPublicId}/login`} className="public-tracking-login">Staff sign in <ArrowRight size={15} /></Link>
       </header>
       <section className="public-tracking-content">
         <div className="public-tracking-title">
@@ -99,7 +99,7 @@ export default function PublicTracking({
         </article>}
         {!result && !loading && !error && <div className="public-tracking-hint">Your waybill number can be found on your booking receipt or shipment confirmation.</div>}
       </section>
-      <footer className="public-tracking-footer">{tenantName} · Powered by Logistic360</footer>
+      <footer className="public-tracking-footer">{tenantName} · Powered by Cargo360</footer>
     </main>
   );
 }

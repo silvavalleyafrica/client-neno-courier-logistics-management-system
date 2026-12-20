@@ -34,7 +34,7 @@ export function PlatformAdminAccessBanner({ tenantName }: { tenantName: string }
       {error && <span className="platform-access-banner-error" role="alert">{error}</span>}
       <button onClick={() => void returnToPlatform()} disabled={busy}>
         {busy ? <LoaderCircle size={15} className="platform-spin" /> : <ArrowLeft size={15} />}
-        {busy ? "Returning..." : "Return to Logistic360"}
+        {busy ? "Returning..." : "Return to Cargo360"}
       </button>
     </aside>
   );

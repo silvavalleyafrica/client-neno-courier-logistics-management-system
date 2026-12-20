@@ -12,7 +12,7 @@ export default async function OrganizationTrackPage({
   const { organization } = await params;
   const tenant = await getTenantWorkspaceInfo(organization);
   if (!tenant || tenant.status !== "active") notFound();
-  if (organization !== tenant.slug) redirect(`/${tenant.slug}/track`);
+  if (organization !== tenant.publicId) redirect(`/${tenant.publicId}/track`);
 
-  return <PublicTracking tenantSlug={tenant.slug} tenantName={tenant.name} />;
+  return <PublicTracking tenantPublicId={tenant.publicId} tenantName={tenant.name} />;
 }

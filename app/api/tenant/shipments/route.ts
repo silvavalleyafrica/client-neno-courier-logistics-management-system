@@ -3,6 +3,7 @@ import {
   handleApiError,
   readJsonBody,
   requireTenantApiContext,
+  TenantApiError,
   withTenantTransaction,
 } from "@/app/lib/tenant-api";
 import {
@@ -19,6 +20,10 @@ export async function POST(request: Request) {
 
   try {
     const input = parseShipmentInput(body.value);
+    if (context.user.tenantRole === "station_agent"
+      && input.originStation !== context.stationAssignment?.name) {
+      throw new TenantApiError("Station users can only create shipments from their assigned station.", 403);
+    }
     const created = await withTenantTransaction(context.database, (client) =>
       insertShipment(client, context.user, input),
     );

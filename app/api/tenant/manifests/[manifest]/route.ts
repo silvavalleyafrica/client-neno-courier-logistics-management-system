@@ -58,7 +58,7 @@ export async function PATCH(
              WHERE vehicle.registration = $1
                AND employee.module_key = 'employees'
                AND LOWER(employee.status) = 'active'
-               AND employee.fields->>'jobTitle' ILIKE '%driver%'
+               AND LOWER(BTRIM(employee.fields->>'department')) = 'driver'
                AND LOWER(employee.fields->>'email') = LOWER($2)
            ) AS assigned`,
           [manifest.vehicle_registration, apiContext.user.email],

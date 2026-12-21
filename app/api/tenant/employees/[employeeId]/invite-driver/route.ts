@@ -34,8 +34,8 @@ export async function POST(
     const employee = employeeResult.rows[0];
     if (!employee) return apiJson({ error: "Employee record was not found." }, 404);
     if (employee.status.toLowerCase() !== "active"
-      || !employee.fields.jobTitle?.toLowerCase().includes("driver")) {
-      return apiJson({ error: "Only active employees with a driver job title can be invited as drivers." }, 409);
+      || employee.fields.department?.trim().toLowerCase() !== "driver") {
+      return apiJson({ error: "Only active employees in the Driver department can be invited as drivers." }, 409);
     }
 
     const email = employee.fields.email?.trim().toLowerCase();

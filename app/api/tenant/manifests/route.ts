@@ -60,7 +60,7 @@ export async function POST(request: Request) {
            AND vehicle.driver_employee_id = driver_employee.id
            AND driver_employee.module_key = $2
            AND LOWER(driver_employee.status) = 'active'
-           AND driver_employee.fields->>'jobTitle' ILIKE '%driver%'
+           AND LOWER(BTRIM(driver_employee.fields->>'department')) = 'driver'
            AND NULLIF(BTRIM(driver_employee.fields->>'email'), '') IS NOT NULL
            AND NULLIF(BTRIM(driver_employee.fields->>'phone'), '') IS NOT NULL
            AND vehicle.status = 'active'

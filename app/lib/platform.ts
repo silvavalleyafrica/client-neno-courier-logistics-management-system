@@ -1,4 +1,3 @@
-import "server-only";
 import { randomUUID } from "node:crypto";
 import { getMasterDatabase, tenantDatabaseEnvKey, checkTenantDatabaseReadiness } from "./database";
 import { hashPassword } from "./auth";

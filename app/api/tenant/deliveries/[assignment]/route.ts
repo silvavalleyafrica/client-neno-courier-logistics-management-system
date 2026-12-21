@@ -116,7 +116,9 @@ export async function PATCH(
             shipmentStatus,
             status === "Delivered"
               ? `Recipient ${recipientName} confirmed handover. ${proofNotes}`
-              : `Delivery ${status.toLowerCase()} by ${current.rider_name}: ${proofNotes}`,
+              : status === "Out for delivery"
+                ? `Delivery started by ${current.rider_name}${proofNotes ? `: ${proofNotes}` : "."}`
+                : `Delivery ${status.toLowerCase()} by ${current.rider_name}: ${proofNotes}`,
             current.route,
             apiContext.user.id,
             apiContext.user.fullName,

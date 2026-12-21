@@ -1,20 +1,40 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { Building2, KeyRound, LoaderCircle, ShieldCheck } from "lucide-react";
-import Link from "next/link";
-import {
-  bootstrapAdminAction,
-  loginAction,
-  registerOrganizationAction,
-  tenantLoginAction,
-  type AuthFormState,
-} from "../actions/auth";
+import Link from "../lib/navigation";
 
+type AuthFormState = { error?: string };
 const initialState: AuthFormState = {};
 
+async function submitAuthAction(action: string, formData: FormData) {
+  const values = Object.fromEntries(
+    Array.from(formData.entries()).filter(([, value]) => typeof value === "string"),
+  );
+  try {
+    const response = await fetch("/api/auth/actions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, ...values }),
+      cache: "no-store",
+    });
+    const result = await response.json() as { error?: string; redirectTo?: string };
+    if (!response.ok) return { error: result.error ?? "The request could not be completed." };
+    return result;
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : "The request could not be completed.",
+    };
+  }
+}
+
 export function SetupAdminForm() {
-  const [state, formAction, pending] = useActionState(bootstrapAdminAction, initialState);
+  const [state, formAction, pending] = useActionState(async (_state: AuthFormState, formData: FormData) => {
+    const result = await submitAuthAction("bootstrap", formData);
+    if (result.redirectTo) window.location.assign(result.redirectTo);
+    return { error: result.error };
+  }, initialState);
 
   return (
     <form action={formAction} className="auth-form">
@@ -46,7 +66,11 @@ export function SetupAdminForm() {
 
 export function LoginForm({ tenantIdentifier }: { tenantIdentifier?: string }) {
   const [state, formAction, pending] = useActionState(
-    tenantIdentifier ? tenantLoginAction : loginAction,
+    async (_state: AuthFormState, formData: FormData) => {
+      const result = await submitAuthAction("login", formData);
+      if (result.redirectTo) window.location.assign(result.redirectTo);
+      return { error: result.error };
+    },
     initialState,
   );
 
@@ -72,7 +96,11 @@ export function LoginForm({ tenantIdentifier }: { tenantIdentifier?: string }) {
 }
 
 export function OrganizationSignupForm() {
-  const [state, formAction, pending] = useActionState(registerOrganizationAction, initialState);
+  const [state, formAction, pending] = useActionState(async (_state: AuthFormState, formData: FormData) => {
+    const result = await submitAuthAction("register-organization", formData);
+    if (result.redirectTo) window.location.assign(result.redirectTo);
+    return { error: result.error };
+  }, initialState);
 
   return (
     <form action={formAction} className="auth-form">
@@ -102,6 +130,42 @@ export function OrganizationSignupForm() {
         {pending ? <LoaderCircle size={17} className="auth-spinner" /> : <Building2 size={17} />}
         {pending ? "Submitting request..." : "Request organization workspace"}
       </button>
+    </form>
+  );
+}
+
+export function AuthActionForm({
+  action,
+  className,
+  children,
+}: {
+  action: "logout" | "select-workspace";
+  className?: string;
+  children: ReactNode;
+}) {
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPending(true);
+    setError("");
+    const formData = new FormData(event.currentTarget);
+    const result = await submitAuthAction(action, formData);
+    setPending(false);
+    if (result.redirectTo) {
+      window.location.assign(result.redirectTo);
+      return;
+    }
+    setError(result.error ?? "The request could not be completed.");
+  }
+
+  return (
+    <form className={className} onSubmit={submit} aria-busy={pending}>
+      <fieldset className="auth-action-fieldset" disabled={pending}>
+        {children}
+      </fieldset>
+      {error && <span className="auth-form-error" role="alert">{error}</span>}
     </form>
   );
 }

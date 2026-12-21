@@ -1,4 +1,3 @@
-import "server-only";
 import { getTenantDatabase } from "./database";
 import { getTenantWorkspaceInfo } from "./platform";
 

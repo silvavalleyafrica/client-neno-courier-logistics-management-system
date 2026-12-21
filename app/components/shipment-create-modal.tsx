@@ -1,8 +1,9 @@
-import { ArrowLeft, ArrowRight, Check, ChevronDown, Plus, Search, ShieldCheck, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronDown, Plus, Search, ShieldCheck } from "lucide-react";
 import { getCountries, getCountryCallingCode } from "libphonenumber-js";
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { formatKenyanCurrency } from "../data/kenya";
+import ModalShell from "./modal-shell";
 
 type StationOption = {
   name: string;
@@ -43,7 +44,7 @@ type ShipmentReviewDetails = {
 };
 
 const countryNames = new Intl.DisplayNames(["en"], { type: "region" });
-const phoneCountryOptions: ShipmentSelectOption[] = getCountries()
+export const phoneCountryOptions: ShipmentSelectOption[] = getCountries()
   .map((country) => {
     const callingCode = `+${getCountryCallingCode(country)}`;
     return {
@@ -121,23 +122,25 @@ export function SearchableSelect({
 
       const rect = trigger.getBoundingClientRect();
       const margin = 10;
-      const spaceBelow = window.innerHeight - rect.bottom - margin;
+      const viewportWidth = document.documentElement.clientWidth;
+      const viewportHeight = window.innerHeight;
+      const spaceBelow = viewportHeight - rect.bottom - margin;
       const spaceAbove = rect.top - margin;
       const openAbove = spaceBelow < 290 && spaceAbove > spaceBelow;
-      const availableSpace = openAbove ? spaceAbove : spaceBelow;
-      const maxHeight = Math.max(120, Math.min(300, availableSpace - 8));
-      const width = Math.min(Math.max(rect.width, 250), window.innerWidth - margin * 2);
+      const availableSpace = Math.max(0, openAbove ? spaceAbove : spaceBelow);
+      const maxHeight = Math.max(0, Math.min(300, availableSpace - 8));
+      const width = Math.max(0, Math.min(Math.max(rect.width, 250), viewportWidth - margin * 2));
       const top = openAbove
         ? Math.max(margin, rect.top - maxHeight - 7)
-        : Math.min(rect.bottom + 7, window.innerHeight - maxHeight - margin);
-      const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin));
+        : Math.min(rect.bottom + 7, viewportHeight - maxHeight - margin);
+      const left = Math.max(margin, Math.min(rect.left, viewportWidth - width - margin));
 
       setMenuPosition({
         top,
         left,
         width,
         maxHeight,
-        optionsMaxHeight: Math.max(64, maxHeight - 74),
+        optionsMaxHeight: Math.max(0, maxHeight - 74),
       });
     }
 
@@ -430,16 +433,47 @@ export default function ShipmentCreateModal({
     .map((category) => ({ value: category, label: category }));
 
   return (
-    <div className="modal-backdrop" onMouseDown={(event) => { if (!isSubmitting && event.target === event.currentTarget) onClose(); }}>
-      <section className="modal-card shipment-modal" role="dialog" aria-modal="true" aria-labelledby="create-shipment-title" aria-busy={isSubmitting}>
-        <div className="modal-heading">
-          <div>
-            <span className="eyebrow">NEW SHIPMENT</span>
-            <h2 id="create-shipment-title">Create a shipment</h2>
-            <p>Enter the sender, recipient and route, then confirm the shipment charge.</p>
-          </div>
-          <button className="icon-button" aria-label="Close" disabled={isSubmitting} onClick={onClose}><X size={19} /></button>
+    <ModalShell
+      titleId="create-shipment-title"
+      eyebrow="NEW SHIPMENT"
+      title="Create a shipment"
+      description="Enter the sender, recipient and route, then confirm the shipment charge."
+      onClose={onClose}
+      closeLabel="Close shipment form"
+      closeDisabled={isSubmitting}
+      className="shipment-modal"
+      bodyClassName="shipment-create-modal-body"
+      footerClassName="shipment-create-modal-footer"
+      footer={<div className="shipment-wizard-actions">
+        <button type="button" className="button button-outline" disabled={isSubmitting} onClick={onClose}>Cancel</button>
+        <div>
+          {currentStep > 0 && <button type="button" className="button button-outline" disabled={isSubmitting} onClick={() => setCurrentStep((step) => step - 1)}><ArrowLeft size={15} /> Back</button>}
+          <button
+            type="button"
+            className="button button-primary"
+            disabled={isSubmitting}
+            onClick={() => {
+              if (currentStep < steps.length - 1) {
+                continueToNextStep();
+              } else {
+                formRef.current?.requestSubmit();
+              }
+            }}
+          >
+            {currentStep < steps.length - 1
+              ? <>Continue <ArrowRight size={15} /></>
+              : <><Plus size={16} /> {isSubmitting ? "Saving shipment…" : "Create shipment"}</>}
+          </button>
         </div>
+      </div>}
+      overlay={isSubmitting ? <div className="shipment-submission-overlay" role="status" aria-live="polite">
+        <div className="shipment-submission-message">
+          <span className="shipment-submission-spinner" aria-hidden="true" />
+          <strong>Creating shipment</strong>
+          <span>Saving details and assigning the waybill. Please wait.</span>
+        </div>
+      </div> : undefined}
+    >
         <nav className="shipment-wizard-progress" aria-label="Shipment creation steps">
           <ol>
             {steps.map((step, index) => {
@@ -457,7 +491,7 @@ export default function ShipmentCreateModal({
             })}
           </ol>
         </nav>
-        <form noValidate onSubmit={handleSubmit} ref={formRef}>
+        <form id="shipment-create-form" noValidate onSubmit={handleSubmit} ref={formRef}>
           <div className="shipment-form-scroll">
             <fieldset className="shipment-form-section" hidden={currentStep !== 0} ref={(element) => { stepRefs.current[0] = element; }}>
               <legend>Sender and recipient</legend>
@@ -617,39 +651,7 @@ export default function ShipmentCreateModal({
               )}
             </fieldset>
           </div>
-          <div className="modal-actions shipment-wizard-actions">
-            <button type="button" className="button button-outline" disabled={isSubmitting} onClick={onClose}>Cancel</button>
-            <div>
-              {currentStep > 0 && <button type="button" className="button button-outline" disabled={isSubmitting} onClick={() => setCurrentStep((step) => step - 1)}><ArrowLeft size={15} /> Back</button>}
-              <button
-                type="button"
-                className="button button-primary"
-                disabled={isSubmitting}
-                onClick={() => {
-                  if (currentStep < steps.length - 1) {
-                    continueToNextStep();
-                  } else {
-                    formRef.current?.requestSubmit();
-                  }
-                }}
-              >
-                {currentStep < steps.length - 1
-                  ? <>Continue <ArrowRight size={15} /></>
-                  : <><Plus size={16} /> {isSubmitting ? "Saving shipment…" : "Create shipment"}</>}
-              </button>
-            </div>
-          </div>
         </form>
-        {isSubmitting && (
-          <div className="shipment-submission-overlay" role="status" aria-live="polite">
-            <div className="shipment-submission-message">
-              <span className="shipment-submission-spinner" aria-hidden="true" />
-              <strong>Creating shipment</strong>
-              <span>Saving details and assigning the waybill. Please wait.</span>
-            </div>
-          </div>
-        )}
-      </section>
-    </div>
+    </ModalShell>
   );
 }

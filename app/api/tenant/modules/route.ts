@@ -2,6 +2,11 @@ import { randomUUID } from "node:crypto";
 import { moduleByKey } from "@/app/data/module-catalog";
 import { assertUniqueEmployeeEmail, employeeContactFields, loadActiveDriverEmployee } from "@/app/lib/tenant-employees";
 import {
+  refreshCustomerInvoiceStatus,
+  validateCustomerInvoicePayment,
+} from "@/app/lib/tenant-invoice-payments";
+import { assignDriverToVehicle } from "@/app/lib/tenant-vehicle-assignments";
+import {
   apiJson,
   handleApiError,
   isRecord,
@@ -110,9 +115,75 @@ export async function POST(request: Request) {
     const notes = optionalText(input.notes, 5000) ?? "";
     const id = randomUUID();
 
+    if (moduleEntry.title === "Vehicle Assignments") {
+      await withTenantTransaction(context.database, async (client) => {
+        await assignDriverToVehicle(client, moduleKey, fields);
+        await client.query(
+          `INSERT INTO module_records
+             (id, module_key, name, reference, status, owner, location, amount_kes, notes, fields, created_by_user_id)
+           VALUES ($1, $2, $3, $4, 'Active', $5, $6, 0, '', $7::JSONB, $8)`,
+          [
+            id,
+            moduleKey,
+            name,
+            reference,
+            owner,
+            location,
+            JSON.stringify(fields),
+            context.user.id,
+          ],
+        );
+      });
+      return apiJson({ id }, 201);
+    }
+
     if (moduleEntry.title === "Employees") {
       const { email } = employeeContactFields(fields);
       await assertUniqueEmployeeEmail(context.database, email);
+    }
+
+    if (moduleEntry.title === "Payments") {
+      const customerId = requiredText(fields.customerId, "Customer account", 100);
+      const invoiceId = optionalText(fields.invoiceId, 100);
+      if (amount <= 0) {
+        throw new TenantApiError("Payment amount must be a positive amount.");
+      }
+      if (!["Recorded — unverified", "Verified", "Reversed"].includes(status)) {
+        throw new TenantApiError("Choose a valid payment reconciliation status.");
+      }
+
+      await withTenantTransaction(context.database, async (client) => {
+        if (invoiceId) {
+          await validateCustomerInvoicePayment(client, {
+            invoiceId,
+            customerId,
+            amount,
+            status,
+          });
+        }
+        await client.query(
+          `INSERT INTO module_records
+             (id, module_key, name, reference, status, owner, location, amount_kes, notes, fields, created_by_user_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::JSONB, $11)`,
+          [
+            id,
+            moduleKey,
+            name,
+            reference,
+            status,
+            owner,
+            location,
+            amount,
+            notes,
+            JSON.stringify(fields),
+            context.user.id,
+          ],
+        );
+        if (invoiceId) {
+          await refreshCustomerInvoiceStatus(client, invoiceId);
+        }
+      });
+      return apiJson({ id }, 201);
     }
 
     await context.database.query(

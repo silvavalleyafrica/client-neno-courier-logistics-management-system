@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { shipmentStatuses, type ShipmentStatus } from "@/app/data/operations";
+import {
+  shipmentStatusTransitions,
+  shipmentStatuses,
+  type ShipmentStatus,
+} from "@/app/data/operations";
 import {
   apiJson,
   handleApiError,
@@ -11,28 +15,6 @@ import {
 } from "@/app/lib/tenant-api";
 import { enqueueShipmentNotice } from "@/app/lib/tenant-notifications";
 import { processTenantEmailNotifications } from "@/app/lib/notification-delivery";
-
-const validTransitions: Record<ShipmentStatus, ShipmentStatus[]> = {
-  Booked: ["Received", "Processing", "Cancelled", "On hold"],
-  Received: ["Processing", "Sorted", "Damaged", "On hold"],
-  Processing: ["Sorted", "Ready for dispatch", "Damaged", "On hold"],
-  Sorted: ["Ready for dispatch", "Damaged", "On hold"],
-  "Ready for dispatch": ["Dispatched", "In transit", "On hold"],
-  Dispatched: ["In transit", "Arrived at destination station", "Delayed", "Lost", "Damaged", "On hold"],
-  "In transit": ["Arrived at destination station", "Delayed", "Lost", "Damaged", "On hold"],
-  "Arrived at destination station": ["At pickup station", "Awaiting collection", "Out for delivery", "On hold", "Damaged"],
-  "Awaiting collection": ["At pickup station", "Delivered", "Returned", "On hold"],
-  "At pickup station": ["Delivered", "Returned", "On hold", "Damaged"],
-  "Out for delivery": ["Delivered", "Delivery attempted", "Returned", "Delayed", "On hold"],
-  Delivered: [],
-  "Delivery attempted": ["Out for delivery", "Delivered", "Returned", "On hold"],
-  Delayed: ["In transit", "Arrived at destination station", "On hold", "Cancelled"],
-  "On hold": ["Processing", "Sorted", "In transit", "Returned", "Cancelled"],
-  Returned: [],
-  Cancelled: [],
-  Lost: [],
-  Damaged: ["On hold", "Returned", "Cancelled"],
-};
 
 export async function PATCH(
   request: Request,
@@ -61,8 +43,16 @@ export async function PATCH(
         origin: string;
         origin_station_id: string;
         destination_station_id: string;
+        latest_event_location: string | null;
       }>(
         `SELECT s.id, s.status, origin.name AS origin, destination.name AS destination,
+                (
+                  SELECT event.location
+                  FROM shipment_events event
+                  WHERE event.shipment_id = s.id
+                  ORDER BY event.created_at DESC
+                  LIMIT 1
+                ) AS latest_event_location,
                 s.origin_station_id, s.destination_station_id
          FROM shipments s
          JOIN stations origin ON origin.id = s.origin_station_id
@@ -224,7 +214,7 @@ export async function PATCH(
           }
         }
       }
-      if (!destinationStationName && !validTransitions[shipment.status].includes(status as ShipmentStatus)) {
+      if (!destinationStationName && !shipmentStatusTransitions[shipment.status].includes(status as ShipmentStatus)) {
         throw new TenantApiError(
           `A shipment cannot move from ${shipment.status} to ${status}.`,
           409,
@@ -234,7 +224,22 @@ export async function PATCH(
       const eventDetail = detail ?? (nextDestinationName
         ? `Shipment rerouted to ${nextDestinationName}.`
         : `Shipment status updated to ${status.toLowerCase()}.`);
-      const eventLocation = location ?? nextDestinationName ?? shipment.destination;
+      const originStatuses: ShipmentStatus[] = ["Received", "Processing", "Sorted", "Ready for dispatch", "Dispatched"];
+      const destinationStatuses: ShipmentStatus[] = [
+        "Arrived at destination station",
+        "Awaiting collection",
+        "At pickup station",
+        "Out for delivery",
+        "Delivery attempted",
+        "Delivered",
+      ];
+      const eventLocation = location ?? (
+        nextDestinationName || originStatuses.includes(status as ShipmentStatus)
+          ? shipment.origin
+          : destinationStatuses.includes(status as ShipmentStatus)
+            ? shipment.destination
+            : shipment.latest_event_location || shipment.destination
+      );
       await client.query(
         `UPDATE shipments
          SET status = $2,

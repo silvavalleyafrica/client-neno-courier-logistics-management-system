@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import Link from "../lib/navigation";
 import {
   AlertTriangle,
   Building2,
@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import type { PlatformOrganization } from "../lib/platform";
 import { SearchableSelect } from "./shipment-create-modal";
+import ModalShell from "./modal-shell";
 import DataTable from "./data-table";
 
 type Organization = PlatformOrganization;
@@ -208,18 +209,29 @@ export function PlatformOrganizationRegistry({ view = "organizations" }: { view?
         <Link href="/register" target="_blank" rel="noreferrer">View signup form <ExternalLink size={14} /></Link>
       </aside>}
 
-      {accessTarget && <div className="platform-modal-backdrop" onMouseDown={(event) => { if (!accessBusy && event.target === event.currentTarget) setAccessTarget(null); }}>
-        <section className="platform-access-dialog" role="dialog" aria-modal="true" aria-labelledby="platform-access-title">
+      {accessTarget && <ModalShell
+        titleId="platform-access-title"
+        title={`Open ${accessTarget.name} as platform admin?`}
+        onClose={() => setAccessTarget(null)}
+        closeDisabled={accessBusy}
+        dismissOnBackdrop
+        className="platform-access-dialog"
+        backdropClassName="platform-modal-backdrop"
+        headerClassName="platform-access-header"
+        bodyClassName="platform-access-body"
+        footerClassName="platform-access-footer"
+        header={<>
           <span className="platform-access-icon"><ShieldCheck size={21} /></span>
           <h2 id="platform-access-title">Open {accessTarget.name} as platform admin?</h2>
+        </>}
+        footer={<div className="platform-modal-actions">
+          <button className="platform-button platform-button-secondary" disabled={accessBusy} onClick={() => setAccessTarget(null)}>Cancel</button>
+          <button className="platform-button platform-button-primary" disabled={accessBusy} onClick={() => void enterOrganization()}>{accessBusy ? <LoaderCircle size={15} className="platform-spin" /> : <LogIn size={15} />}{accessBusy ? "Opening workspace" : "Continue as admin"}</button>
+        </div>}
+      >
           <p>You will enter this active workspace with full administrator access. The access session is audited, and a persistent banner will let you return to Cargo360.</p>
           {accessError && <div className="platform-message platform-message-error" role="alert"><AlertTriangle size={16} />{accessError}</div>}
-          <div className="platform-modal-actions">
-            <button className="platform-button platform-button-secondary" disabled={accessBusy} onClick={() => setAccessTarget(null)}>Cancel</button>
-            <button className="platform-button platform-button-primary" disabled={accessBusy} onClick={() => void enterOrganization()}>{accessBusy ? <LoaderCircle size={15} className="platform-spin" /> : <LogIn size={15} />}{accessBusy ? "Opening workspace" : "Continue as admin"}</button>
-          </div>
-        </section>
-      </div>}
+      </ModalShell>}
     </div>
   );
 }

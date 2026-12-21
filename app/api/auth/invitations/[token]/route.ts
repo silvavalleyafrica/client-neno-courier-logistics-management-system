@@ -1,8 +1,28 @@
 import { apiJson, readJsonBody } from "@/app/lib/tenant-api";
-import { acceptInvitation } from "@/app/lib/invitations";
+import { acceptInvitation, getInvitation } from "@/app/lib/invitations";
 import { isSameOriginRequest } from "@/app/lib/request-security";
 
 export const dynamic = "force-dynamic";
+
+export async function GET(
+  _request: Request,
+  { params }: { params: Promise<{ token: string }> },
+) {
+  const { token } = await params;
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    return apiJson({ error: "Invitation is invalid or expired." }, 404);
+  }
+  const invitation = await getInvitation(token);
+  if (!invitation) return apiJson({ error: "Invitation is invalid or expired." }, 404);
+  return apiJson({
+    email: invitation.email,
+    full_name: invitation.full_name,
+    invitation_type: invitation.invitation_type,
+    tenant_role: invitation.tenant_role,
+    tenant_name: invitation.tenant_name,
+    existing_user: invitation.existing_user,
+  });
+}
 
 export async function POST(
   request: Request,

@@ -22,6 +22,28 @@ export const shipmentStatuses = [
 
 export type ShipmentStatus = (typeof shipmentStatuses)[number];
 
+export const shipmentStatusTransitions: Record<ShipmentStatus, readonly ShipmentStatus[]> = {
+  Booked: ["Received", "Processing", "Cancelled", "On hold"],
+  Received: ["Processing", "Sorted", "Damaged", "On hold"],
+  Processing: ["Sorted", "Ready for dispatch", "Damaged", "On hold"],
+  Sorted: ["Ready for dispatch", "Damaged", "On hold"],
+  "Ready for dispatch": ["Dispatched", "In transit", "On hold"],
+  Dispatched: ["In transit", "Arrived at destination station", "Delayed", "Lost", "Damaged", "On hold"],
+  "In transit": ["Arrived at destination station", "Delayed", "Lost", "Damaged", "On hold"],
+  "Arrived at destination station": ["At pickup station", "Awaiting collection", "Out for delivery", "On hold", "Damaged"],
+  "Awaiting collection": ["At pickup station", "Delivered", "Returned", "On hold"],
+  "At pickup station": ["Delivered", "Returned", "On hold", "Damaged"],
+  "Out for delivery": ["Delivered", "Delivery attempted", "Returned", "Delayed", "On hold"],
+  Delivered: [],
+  "Delivery attempted": ["Out for delivery", "Delivered", "Returned", "On hold"],
+  Delayed: ["In transit", "Arrived at destination station", "On hold", "Cancelled"],
+  "On hold": ["Processing", "Sorted", "In transit", "Returned", "Cancelled"],
+  Returned: [],
+  Cancelled: [],
+  Lost: [],
+  Damaged: ["On hold", "Returned", "Cancelled"],
+};
+
 export type ShipmentEvent = {
   status: string;
   detail: string;

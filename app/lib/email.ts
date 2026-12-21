@@ -1,4 +1,3 @@
-import "server-only";
 
 type CargoEmailInput = {
   to: string;

@@ -7,16 +7,18 @@ import {
   CheckCheck,
   ChevronLeft,
   ChevronRight,
+  LoaderCircle,
   Package,
+  Plus,
   Search,
   ScanLine,
   ShieldCheck,
   Truck,
-  X,
 } from "lucide-react";
 import { ModuleEntry } from "../data/module-catalog";
 import { SearchableSelect } from "./shipment-create-modal";
-import SharedDataTable from "./data-table";
+import ModalShell from "./modal-shell";
+import SharedDataTable, { TableEmptyState } from "./data-table";
 import {
   DeliveryAssignment,
   DispatchVehicle,
@@ -26,6 +28,7 @@ import {
   StationBulkAction,
   StationBulkItem,
   ShipmentStatus,
+  shipmentStatusTransitions,
 } from "../data/operations";
 
 type StationSummary = { name: string; location: string; status: string };
@@ -45,10 +48,10 @@ type Props = {
   vehicles: DispatchVehicle[];
   onTransition: (waybill: string, status: ShipmentStatus, detail: string, location?: string, destinationStation?: string) => void;
   onCreateManifest: (manifest: Pick<DispatchManifest, "destination" | "shipmentIds" | "vehicle" | "route">) => Promise<boolean>;
-  onManifestAction: (manifestId: string, action: "dispatch" | "arrive" | "close", detail?: string) => void;
+  onManifestAction: (manifestId: string, action: "dispatch" | "arrive" | "close", detail?: string) => Promise<void>;
   onBulkStationAction: (action: StationBulkAction, items: StationBulkItem[]) => Promise<boolean>;
-  onCreateDelivery: (assignment: DeliveryAssignment) => void;
-  onDeliveryAction: (assignmentId: string, status: DeliveryStatus, recipientName: string, proofNotes: string) => void;
+  onCreateDelivery: (assignment: DeliveryAssignment) => Promise<boolean>;
+  onDeliveryAction: (assignmentId: string, status: DeliveryStatus, recipientName: string, proofNotes: string) => Promise<boolean>;
   onNotify: (message: string) => void;
 };
 
@@ -64,7 +67,7 @@ function PageHeader({ module, children }: { module: ModuleEntry; children?: Reac
     "Returns Management": "Review and update eligible return shipments.",
   };
   return (
-    <div className="welcome-row page-title-row">
+    <div className="welcome-row page-title-row flex min-w-0 items-start justify-between gap-5">
       <div>
         <p className="eyebrow">{module.groupTitle} / {module.title}</p>
         <h1>{module.title}</h1>
@@ -75,13 +78,14 @@ function PageHeader({ module, children }: { module: ModuleEntry; children?: Reac
   );
 }
 
-function DataTable({ shipments, onTransition, canWrite, stationScoped = false, currentStation = null, mode }: {
+function DataTable({ shipments, onTransition, canWrite, stationScoped = false, currentStation = null, mode, onTransferRequest }: {
   shipments: Shipment[];
   onTransition: Props["onTransition"];
   canWrite: boolean;
   stationScoped?: boolean;
   currentStation?: StationAssignment;
   mode: "incoming" | "outgoing" | "collection" | "exceptions" | "returns" | "transfers";
+  onTransferRequest?: (shipment: Shipment) => void;
 }) {
   const [query, setQuery] = useState("");
   const [station, setStation] = useState("All stations");
@@ -117,6 +121,16 @@ function DataTable({ shipments, onTransition, canWrite, stationScoped = false, c
     returns: "Return queue",
     transfers: "Eligible station transfers",
   }[mode];
+  const emptyStateTitle = mode === "exceptions"
+    ? shipments.length ? "No matching exceptions" : "No open exceptions"
+    : mode === "returns"
+      ? shipments.length ? "No matching returns" : "No active returns"
+      : "No matching shipments";
+  const emptyStateDescription = mode === "exceptions"
+    ? shipments.length ? "Try adjusting the search or station filters." : "There are no shipments requiring exception follow-up right now."
+    : mode === "returns"
+      ? shipments.length ? "Try adjusting the search or station filters." : "Shipments requiring return follow-up will appear here."
+      : "Try adjusting the search or station filters.";
 
   function sortHeading(label: string, key: typeof sortKey) {
     return <button className="sort-heading" onClick={() => {
@@ -152,11 +166,11 @@ function DataTable({ shipments, onTransition, canWrite, stationScoped = false, c
         shipment.id,
         "At pickup station",
         "Destination station verified receipt; parcel is ready for recipient collection. Notice queued.",
-        shipment.station,
+        currentStation?.name || shipment.to,
       )}><Check size={14} /> Verify receipt & notify</button>;
     }
     if (mode === "outgoing") {
-      return <button className="button button-outline button-small" disabled={!canManageShipment} onClick={() => onTransition(shipment.id, "Ready for dispatch", "Parcel verified and staged for dispatch.", shipment.station)}><Check size={14} /> Stage parcel</button>;
+      return <button className="button button-outline button-small" disabled={!canManageShipment} onClick={() => onTransition(shipment.id, "Ready for dispatch", "Parcel verified and staged for dispatch.", currentStation?.name || shipment.from)}><Check size={14} /> Stage parcel</button>;
     }
     if (mode === "collection") {
       if (!stationCanManage) return <span className="muted-cell">Awaiting destination-station handover</span>;
@@ -165,7 +179,7 @@ function DataTable({ shipments, onTransition, canWrite, stationScoped = false, c
         const form = new FormData(event.currentTarget);
         const name = String(form.get("recipientName")).trim();
         if (!name) return;
-        onTransition(shipment.id, "Delivered", `Station handover recorded for ${name}.`, shipment.station);
+        onTransition(shipment.id, "Delivered", `Station handover recorded for ${name}.`, currentStation?.name || shipment.to);
         setNote(`${shipment.id} collection recorded.`);
       }}>
         <input aria-label={`Recipient name for ${shipment.id}`} name="recipientName" placeholder="Recipient name" required />
@@ -173,26 +187,39 @@ function DataTable({ shipments, onTransition, canWrite, stationScoped = false, c
       </form>;
     }
     if (mode === "exceptions") {
+      const transitions = shipmentStatusTransitions[shipment.status];
+      if (transitions.length === 0) return <span className="muted-cell">No further status actions</span>;
       return <SearchableSelect
         disabled={!canManageShipment}
         hideLabel
         label={`Exception action for ${shipment.id}`}
         name={`exception-action-${shipment.id}`}
-        onChange={(value) => onTransition(shipment.id, value as ShipmentStatus, "Exception status updated by station operations.", shipment.station)}
-        options={["Delayed", "Damaged", "Lost", "On hold", "Returned", "Processing"].map((status) => ({ value: status, label: status }))}
+        onChange={(value) => onTransition(shipment.id, value as ShipmentStatus, "Exception status updated by station operations.", currentStation?.name || shipment.station)}
+        options={transitions.map((status) => ({ value: status, label: status }))}
         value={shipment.status}
       />;
     }
     if (mode === "returns") {
+      const transitions = shipmentStatusTransitions[shipment.status];
+      if (transitions.length === 0) return <span className="muted-cell">No further status actions</span>;
       return <SearchableSelect
         disabled={!canManageShipment}
         hideLabel
         label={`Return action for ${shipment.id}`}
         name={`return-action-${shipment.id}`}
-        onChange={(value) => onTransition(shipment.id, value as ShipmentStatus, "Return handling status updated.", shipment.station)}
-        options={["Returned", "Processing", "Delivered"].map((status) => ({ value: status, label: status }))}
+        onChange={(value) => onTransition(shipment.id, value as ShipmentStatus, "Return handling status updated.", currentStation?.name || shipment.station)}
+        options={transitions.map((status) => ({ value: status, label: status }))}
         value={shipment.status}
       />;
+    }
+    if (mode === "transfers" && onTransferRequest) {
+      return <button
+        className="button button-outline button-small"
+        disabled={!canManageShipment}
+        onClick={() => onTransferRequest(shipment)}
+      >
+        Reroute
+      </button>;
     }
     return <span className="muted-cell">Transfer via manifest workspace</span>;
   }
@@ -240,7 +267,11 @@ function DataTable({ shipments, onTransition, canWrite, stationScoped = false, c
           <tbody>{pageRows.map((shipment, index) => <tr key={shipment.id}>
             <td>{(visiblePage - 1) * pageSize + index + 1}</td><td><strong>{shipment.id}</strong></td><td>{shipment.sender} → {shipment.recipient}</td><td>{shipment.from} → {shipment.to}</td><td>{shipment.station}</td><td><span className={`status-badge ${shipment.status.toLowerCase().replaceAll(" ", "-")}`}>{shipment.status}</span></td><td>{shipment.date}</td><td>{actionFor(shipment)}</td>
           </tr>)}
-          {pageRows.length === 0 && <tr><td className="empty-row" colSpan={8}>No matching shipment records.</td></tr>}</tbody>
+          {pageRows.length === 0 && <tr><td className="empty-row" colSpan={8}><TableEmptyState
+            icon={Package}
+            title={emptyStateTitle}
+            description={emptyStateDescription}
+          /></td></tr>}</tbody>
       </SharedDataTable>
       <div className="table-pagination"><span>Showing <strong>{filtered.length ? (visiblePage - 1) * pageSize + 1 : 0}–{Math.min(visiblePage * pageSize, filtered.length)}</strong> of <strong>{filtered.length}</strong> shipments</span><div><button className="pagination-button" disabled={visiblePage === 1} onClick={() => setCurrentPage(visiblePage - 1)}><ChevronLeft size={14} /> Previous</button><span className="page-count">{visiblePage} / {pageCount}</span><button className="pagination-button" disabled={visiblePage === pageCount} onClick={() => setCurrentPage(visiblePage + 1)}>Next <ChevronRight size={14} /></button></div></div>
     </section>
@@ -248,11 +279,26 @@ function DataTable({ shipments, onTransition, canWrite, stationScoped = false, c
 }
 
 function ParcelProcessing({ module, shipments, canWrite, onTransition, onNotify }: Pick<Props, "module" | "shipments" | "canWrite" | "onTransition" | "onNotify">) {
+  const [verifyOpen, setVerifyOpen] = useState(false);
   const [waybill, setWaybill] = useState("");
   const [batch, setBatch] = useState("");
   const [condition, setCondition] = useState("Good");
   const [matched, setMatched] = useState<Shipment | null>(null);
   const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const queue = shipments.filter((item) => ["Booked", "Processing", "Received", "Sorted", "On hold", "Damaged"].includes(item.status));
+  const filteredQueue = queue.filter((item) =>
+    `${item.id} ${item.sender} ${item.recipient} ${item.from} ${item.to} ${item.status}`.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+
+  function openVerification(shipment?: Shipment) {
+    setWaybill(shipment?.id ?? "");
+    setBatch("");
+    setCondition("Good");
+    setMatched(shipment ?? null);
+    setError("");
+    setVerifyOpen(true);
+  }
 
   function scan(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -265,48 +311,90 @@ function ParcelProcessing({ module, shipments, canWrite, onTransition, onNotify 
     if (!matched) return;
     const detail = `Parcel ${status.toLowerCase()}${batch ? ` in batch ${batch}` : ""}; condition: ${condition}.`;
     onTransition(matched.id, status, detail, matched.from);
-    setMatched({ ...matched, status });
     onNotify(`${matched.id}: ${status.toLowerCase()} recorded.`);
+    setVerifyOpen(false);
   }
 
   return (
     <>
-      <PageHeader module={module} />
-      <div className="workflow-layout">
-        <section className="panel workflow-card">
-          <div className="panel-heading"><div><h2><ScanLine size={17} /> Verify parcel</h2><p>Look up a shipment by its assigned waybill.</p></div><span className="context-badge">WAYBILL LOOKUP</span></div>
-          <form className="workflow-form" onSubmit={scan}>
-            <label>Waybill number<input required value={waybill} onChange={(event) => setWaybill(event.target.value)} placeholder="NNC-2026-08421" /></label>
-            <div className="workflow-two-col">
-              <label>Batch / bag reference<input value={batch} onChange={(event) => setBatch(event.target.value)} placeholder="e.g. BAG-ACC-042" /></label>
-              <SearchableSelect
-                label="Parcel condition"
-                name="parcel-condition"
-                onChange={setCondition}
-                options={["Good", "Packaging damaged", "Contents inspection required", "Unidentified"].map((item) => ({ value: item, label: item }))}
-                value={condition}
-              />
-            </div>
-            {error && <p className="form-error" role="alert">{error}</p>}
-            <button className="button button-primary"><ScanLine size={15} /> Verify shipment</button>
-          </form>
-          {matched && <div className="scan-result"><strong>{matched.id}</strong><span>{matched.sender} → {matched.recipient}</span><span>{matched.from} → {matched.to}</span><span>Current status: {matched.status}</span><div className="workflow-actions">
-            <button className="button button-outline" disabled={!canWrite} onClick={() => update("Received")}>Receive</button>
-            <button className="button button-outline" disabled={!canWrite} onClick={() => update("Sorted")}>Sort to destination</button>
-            <button className="button button-outline" disabled={!canWrite || condition === "Good"} onClick={() => update(condition === "Unidentified" ? "On hold" : "Damaged")}>{condition === "Unidentified" ? "Hold unidentified parcel" : "Report damaged"}</button>
-          </div></div>}
-        </section>
-        <section className="panel workflow-card">
-          <div className="panel-heading"><div><h2>Processing queue</h2><p>Shipments requiring receipt or sorting.</p></div></div>
-          <div className="workflow-queue">{shipments.filter((item) => ["Booked", "Processing", "Received", "Sorted", "On hold", "Damaged"].includes(item.status)).map((item) => <div key={item.id}><Package size={15} /><span><strong>{item.id}</strong><small>{item.from} → {item.to} · {item.status}</small></span></div>)}</div>
-          <p className="workflow-note"><ShieldCheck size={14} /> Each scan action adds a timestamped status event to shipment history. Batch closure and physical scanner integrations need a server/device connection.</p>
-        </section>
-      </div>
+      <PageHeader module={module}>
+        <button className="button button-primary" disabled={!canWrite} onClick={() => openVerification()} type="button"><ScanLine size={15} /> Verify parcel</button>
+      </PageHeader>
+      <section className="panel full-table-panel">
+        <div className="panel-heading workflow-panel-heading"><div><h2>Processing queue</h2><p>{queue.length} shipments requiring receipt or sorting.</p></div></div>
+        <SharedDataTable
+          ariaLabel="Parcel processing queue"
+          toolbar={<div className="table-toolbar">
+            <label className="search-field module-search"><Search size={15} /><input aria-label="Search processing queue" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search waybill, person or route" /></label>
+            <div className="toolbar-actions"><span className="table-record-count">{filteredQueue.length} of {queue.length} parcels</span></div>
+          </div>}
+          tableClassName="shipment-table processing-queue-table"
+        >
+          <thead><tr><th>Waybill</th><th>Sender → Recipient</th><th>Route</th><th>Current station</th><th>Status</th><th>Last updated</th><th>Action</th></tr></thead>
+          <tbody>
+            {filteredQueue.map((shipment) => <tr key={shipment.id}>
+              <td><strong>{shipment.id}</strong></td>
+              <td>{shipment.sender} → {shipment.recipient}</td>
+              <td>{shipment.from} → {shipment.to}</td>
+              <td>{shipment.station}</td>
+              <td><span className={`status-badge ${shipment.status.toLowerCase().replaceAll(" ", "-")}`}>{shipment.status}</span></td>
+              <td>{shipment.date}</td>
+              <td><button className="button button-outline button-small" disabled={!canWrite} onClick={() => openVerification(shipment)} type="button"><ScanLine size={14} /> Verify</button></td>
+            </tr>)}
+            {filteredQueue.length === 0 && <tr><td className="empty-row" colSpan={7}><TableEmptyState
+              icon={Package}
+              title={queue.length ? "No parcels match these filters" : "No parcels in the processing queue"}
+              description={queue.length ? "Try another waybill, sender, recipient, route, or status." : "Parcels will appear here when they are booked or received for processing."}
+            /></td></tr>}
+          </tbody>
+        </SharedDataTable>
+      </section>
+      <p className="workflow-note"><ShieldCheck size={14} /> Each scan action adds a timestamped status event to shipment history. Batch closure and physical scanner integrations need a server/device connection.</p>
+
+      {verifyOpen && <ModalShell
+        titleId="parcel-verification-title"
+        eyebrow="PARCEL PROCESSING"
+        title="Verify shipment"
+        description="Look up a shipment by its assigned waybill, confirm its condition, and record the processing action."
+        onClose={() => setVerifyOpen(false)}
+        closeLabel="Close parcel verification"
+        className="parcel-processing-modal"
+        footer={<div className="modal-actions">
+          <button type="button" className="button button-outline" onClick={() => setVerifyOpen(false)}>Cancel</button>
+          <button form="parcel-verification-form" className="button button-primary" type="submit"><ScanLine size={14} /> {matched ? "Verify another waybill" : "Find shipment"}</button>
+        </div>}
+      >
+        <form id="parcel-verification-form" className="workflow-form" onSubmit={scan}>
+          <label>Waybill number<input required value={waybill} onChange={(event) => { setWaybill(event.target.value); setMatched(null); }} placeholder="Enter the assigned waybill" /></label>
+          <div className="workflow-two-col">
+            <label>Batch / bag reference<input value={batch} onChange={(event) => setBatch(event.target.value)} placeholder="Optional batch reference" /></label>
+            <SearchableSelect
+              label="Parcel condition"
+              name="parcel-condition"
+              onChange={setCondition}
+              options={["Good", "Packaging damaged", "Contents inspection required", "Unidentified"].map((item) => ({ value: item, label: item }))}
+              value={condition}
+            />
+          </div>
+          {error && <p className="form-error" role="alert">{error}</p>}
+        </form>
+        {matched && <div className="scan-result">
+          <strong>{matched.id}</strong>
+          <span>{matched.sender} → {matched.recipient}</span>
+          <span>{matched.from} → {matched.to}</span>
+          <span>Current status: {matched.status}</span>
+          <div className="workflow-actions">
+            <button type="button" className="button button-outline" disabled={!canWrite} onClick={() => update("Received")}>Receive</button>
+            <button type="button" className="button button-outline" disabled={!canWrite} onClick={() => update("Sorted")}>Sort to destination</button>
+            <button type="button" className="button button-outline" disabled={!canWrite || condition === "Good"} onClick={() => update(condition === "Unidentified" ? "On hold" : "Damaged")}>{condition === "Unidentified" ? "Hold unidentified parcel" : "Report damaged"}</button>
+          </div>
+        </div>}
+      </ModalShell>}
     </>
   );
 }
 
-function DispatchWorkspace({ module, shipments, manifests, canWrite, stationScoped, currentStation, vehicles, onCreateManifest }: Pick<Props, "module" | "shipments" | "manifests" | "canWrite" | "stationScoped" | "currentStation" | "vehicles" | "onCreateManifest">) {
+function DispatchWorkspace({ module, shipments, manifests, canWrite, stationScoped, currentStation, vehicles, onCreateManifest, onManifestAction }: Pick<Props, "module" | "shipments" | "manifests" | "canWrite" | "stationScoped" | "currentStation" | "vehicles" | "onCreateManifest" | "onManifestAction">) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [destinationFilter, setDestinationFilter] = useState("all");
@@ -317,6 +405,7 @@ function DispatchWorkspace({ module, shipments, manifests, canWrite, stationScop
   const [selectedVehicle, setSelectedVehicle] = useState("");
   const [dispatchError, setDispatchError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [closingManifestId, setClosingManifestId] = useState<string | null>(null);
   const dispatchable = shipments.filter((shipment) =>
     ["Booked", "Received", "Processing", "Sorted", "Ready for dispatch"].includes(shipment.status)
     && (!stationScoped || shipment.from === currentStation?.name)
@@ -348,6 +437,34 @@ function DispatchWorkspace({ module, shipments, manifests, canWrite, stationScop
   const selectedVehicleDetails = dispatchVehicles.find((vehicle) => vehicle.registration === selectedVehicle);
   const selectedVehicleHasDriver = Boolean(selectedVehicleDetails);
   const destinations = Array.from(new Set(dispatchable.map((shipment) => shipment.to))).sort();
+  const arrivedManifests = manifests.filter((manifest) =>
+    manifest.status === "Arrived"
+    && (!stationScoped || manifest.destination === currentStation?.name),
+  );
+
+  function canCloseManifest(manifest: DispatchManifest) {
+    const receiptCompleteStatuses = [
+      "At pickup station",
+      "Awaiting collection",
+      "Out for delivery",
+      "Delivery attempted",
+      "Delivered",
+      "Returned",
+    ];
+    return manifest.shipmentIds.length > 0 && manifest.shipmentIds.every((waybill) => {
+      const shipment = shipments.find((item) => item.id === waybill);
+      return shipment && receiptCompleteStatuses.includes(shipment.status);
+    });
+  }
+
+  async function closeManifest(manifestId: string) {
+    setClosingManifestId(manifestId);
+    try {
+      await onManifestAction(manifestId, "close");
+    } finally {
+      setClosingManifestId(null);
+    }
+  }
 
   function togglePageSelection() {
     const allSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id));
@@ -449,15 +566,72 @@ function DispatchWorkspace({ module, shipments, manifests, canWrite, stationScop
               <td><span className={`status-badge dispatch-status-badge ${shipment.status.toLowerCase().replaceAll(" ", "-")}`}><i />{shipment.status}</span></td>
               <td title={shipment.date}><div className="dispatch-date-cell"><strong>{shipment.date.split(",")[0].replace(/\s+\d{4}$/, "")}</strong><small>{shipment.date.split(",")[1]?.trim() || "Booked"}</small></div></td>
             </tr>)}
-            {pageRows.length === 0 && <tr><td className="empty-row" colSpan={6}>{dispatchable.length ? "No shipments match these filters." : "No shipments are currently awaiting dispatch."}</td></tr>}</tbody>
+            {pageRows.length === 0 && <tr><td className="empty-row" colSpan={6}><TableEmptyState
+              icon={Truck}
+              title={dispatchable.length ? "No shipments match these filters" : "No shipments awaiting dispatch"}
+              description={dispatchable.length ? "Try changing the search or dispatch filters." : "Eligible shipments will appear here when they are ready for a manifest."}
+            /></td></tr>}</tbody>
         </SharedDataTable>
         <div className="table-pagination"><span><strong>{selectedIds.length}</strong> selected · {filtered.length} matching shipments</span><div><button className="pagination-button" disabled={visiblePage === 1} onClick={() => setPage(visiblePage - 1)}><ChevronLeft size={14} /> Previous</button><span className="page-count">{visiblePage} / {pageCount}</span><button className="pagination-button" disabled={visiblePage === pageCount} onClick={() => setPage(visiblePage + 1)}>Next <ChevronRight size={14} /></button></div></div>
       </section>
 
-      {dispatchModalOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (!submitting && event.target === event.currentTarget) setDispatchModalOpen(false); }}>
-        <section className="modal-card dispatch-modal" role="dialog" aria-modal="true" aria-labelledby="dispatch-modal-title">
-          <div className="modal-heading"><div><span className="eyebrow">DISPATCH CONFIRMATION</span><h2 id="dispatch-modal-title">Assign a vehicle</h2><p>{selectedShipments.length} parcel(s) · {selectedRoute}</p></div><button className="icon-button" aria-label="Close dispatch dialog" disabled={submitting} onClick={() => setDispatchModalOpen(false)}><X size={18} /></button></div>
-          <form onSubmit={submitDispatch}>
+      {arrivedManifests.length > 0 && (
+        <section className="panel workflow-manifests">
+          <div className="panel-heading">
+            <div>
+              <h2>Arrived manifests</h2>
+              <p>Release vehicles after destination-station receipt is complete.</p>
+            </div>
+          </div>
+          {arrivedManifests.map((manifest) => {
+            const readyToClose = canCloseManifest(manifest);
+            return (
+              <article className="manifest-card" key={manifest.id}>
+                <div className="manifest-head">
+                  <div>
+                    <h3>{manifest.id}</h3>
+                    <p>{manifest.route}</p>
+                  </div>
+                  <span className="status-badge dispatched"><i className="status-dot" /> Arrived</span>
+                </div>
+                <div className="manifest-info">
+                  <div><span>Vehicle</span><strong>{manifest.vehicle || "Not assigned"}</strong></div>
+                  <div><span>Driver</span><strong>{manifest.driver || "Not assigned"}</strong></div>
+                  <div><span>Destination</span><strong>{manifest.destination}</strong></div>
+                  <div><span>Parcels</span><strong>{manifest.shipmentIds.length}</strong></div>
+                </div>
+                {!readyToClose && (
+                  <p className="dispatch-modal-help">Verify receipt of every parcel at the destination station before closing this manifest.</p>
+                )}
+                <button
+                  className="button button-outline button-small"
+                  disabled={!canWrite || !readyToClose || closingManifestId !== null}
+                  onClick={() => void closeManifest(manifest.id)}
+                  type="button"
+                >
+                  {closingManifestId === manifest.id ? "Closing manifest…" : "Close manifest and release vehicle"}
+                </button>
+              </article>
+            );
+          })}
+        </section>
+      )}
+
+      {dispatchModalOpen && <ModalShell
+        titleId="dispatch-modal-title"
+        eyebrow="DISPATCH CONFIRMATION"
+        title="Assign a vehicle"
+        description={`${selectedShipments.length} parcel(s) · ${selectedRoute}`}
+        onClose={() => setDispatchModalOpen(false)}
+        closeLabel="Close dispatch dialog"
+        closeDisabled={submitting}
+        className="dispatch-modal"
+        footer={<div className="modal-actions">
+          <button type="button" className="button button-outline" disabled={submitting} onClick={() => setDispatchModalOpen(false)}>Cancel</button>
+          <button form="dispatch-vehicle-form" className="button button-primary" type="submit" disabled={submitting || !selectedVehicle || !selectedVehicleHasDriver}>{submitting ? "Dispatching…" : "Confirm dispatch"} <Truck size={14} /></button>
+        </div>}
+      >
+          <form id="dispatch-vehicle-form" onSubmit={submitDispatch}>
             <div className="dispatch-route-summary"><Package size={16} /><span>{selectedShipments.map((shipment) => shipment.id).join(" · ")}</span></div>
             <div className="dispatch-modal-fields">
               <SearchableSelect
@@ -478,10 +652,8 @@ function DispatchWorkspace({ module, shipments, manifests, canWrite, stationScop
             </div>
             {dispatchVehicles.length === 0 && <p className="dispatch-modal-help">No dispatch-ready vehicles are available. Add an active vehicle and assign its driver and phone in Fleet → Vehicles.</p>}
             {dispatchError && <p className="form-error" role="alert">{dispatchError}</p>}
-            <div className="modal-actions"><button type="button" className="button button-outline" disabled={submitting} onClick={() => setDispatchModalOpen(false)}>Cancel</button><button className="button button-primary" type="submit" disabled={submitting || !selectedVehicle || !selectedVehicleHasDriver}>{submitting ? "Dispatching…" : "Confirm dispatch"} <Truck size={14} /></button></div>
           </form>
-        </section>
-      </div>}
+      </ModalShell>}
     </>
   );
 }
@@ -613,115 +785,248 @@ function StationQueueWorkspace({ module, shipments, manifests, canWrite, station
                 </td>
               </tr>;
             })}
-            {pageRows.length === 0 && <tr><td className="empty-row" colSpan={7}>{queue.length ? "No shipments match these filters." : mode === "receive" ? "No inbound shipments are currently expected at this station." : "No parcels are currently waiting for recipient collection."}</td></tr>}</tbody>
+            {pageRows.length === 0 && <tr><td className="empty-row" colSpan={7}><TableEmptyState
+              icon={Package}
+              title={queue.length ? "No shipments match these filters" : mode === "receive" ? "No inbound shipments expected" : "No parcels awaiting collection"}
+              description={queue.length ? "Try changing the search or queue filters." : mode === "receive" ? "Inbound parcels will appear here when they are assigned to this station." : "Parcels will appear here after the receiving station verifies arrival."}
+            /></td></tr>}</tbody>
         </SharedDataTable>
         <div className="table-pagination"><span><strong>{selectedIds.length}</strong> selected · {filtered.length} matching shipments</span><div><button className="pagination-button" disabled={visiblePage === 1} onClick={() => setPage(visiblePage - 1)}><ChevronLeft size={14} /> Previous</button><span className="page-count">{visiblePage} / {pageCount}</span><button className="pagination-button" disabled={visiblePage === pageCount} onClick={() => setPage(visiblePage + 1)}>Next <ChevronRight size={14} /></button></div></div>
       </section>
 
-      {confirmOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (!submitting && event.target === event.currentTarget) setConfirmOpen(false); }}>
-        <section className="modal-card station-action-modal" role="dialog" aria-modal="true" aria-labelledby="station-action-title">
-          <div className="modal-heading"><div><span className="eyebrow">{mode === "receive" ? "INBOUND RECEIPT" : "RECIPIENT HANDOVER"}</span><h2 id="station-action-title">{mode === "receive" ? "Confirm parcel receipt" : "Record collection"}</h2><p>{selectedIds.length} parcel(s) selected</p></div><button className="icon-button" aria-label="Close confirmation" disabled={submitting} onClick={() => setConfirmOpen(false)}><X size={18} /></button></div>
+      {confirmOpen && <ModalShell
+        titleId="station-action-title"
+        eyebrow={mode === "receive" ? "INBOUND RECEIPT" : "RECIPIENT HANDOVER"}
+        title={mode === "receive" ? "Confirm parcel receipt" : "Record collection"}
+        description={`${selectedIds.length} parcel(s) selected`}
+        onClose={() => setConfirmOpen(false)}
+        closeLabel="Close station confirmation"
+        closeDisabled={submitting}
+        className="station-action-modal"
+        footer={<div className="modal-actions">
+          <button type="button" className="button button-outline" disabled={submitting} onClick={() => setConfirmOpen(false)}>Cancel</button>
+          <button form="station-action-form" type="submit" className="button button-primary" disabled={submitting}>{submitting ? "Saving…" : mode === "receive" ? "Confirm receipt" : "Confirm collection"} <Check size={14} /></button>
+        </div>}
+      >
+        <form id="station-action-form" onSubmit={(event) => { event.preventDefault(); void confirmAction(); }}>
           {mode === "receive"
             ? <div className="station-action-summary"><p>These parcels will be recorded as received at their destination station. The transporter and recipients will be notified.</p><ul>{queue.filter((shipment) => selectedIds.includes(shipment.id)).map((shipment) => <li key={shipment.id}><strong>{shipment.id}</strong><span>{shipment.to}</span></li>)}</ul></div>
             : <div className="station-collection-inputs">{queue.filter((shipment) => selectedIds.includes(shipment.id)).map((shipment) => <label key={shipment.id}><span><strong>{shipment.id}</strong><small>Expected recipient: {shipment.recipient}</small></span><input aria-label={`Verified recipient for ${shipment.id}`} value={recipientNames[shipment.id] ?? ""} onChange={(event) => setRecipientNames((current) => ({ ...current, [shipment.id]: event.target.value }))} placeholder="Verified recipient name" required /></label>)}</div>}
           {error && <p className="form-error" role="alert">{error}</p>}
-          <div className="modal-actions"><button className="button button-outline" disabled={submitting} onClick={() => setConfirmOpen(false)}>Cancel</button><button className="button button-primary" disabled={submitting} onClick={() => void confirmAction()}>{submitting ? "Saving…" : mode === "receive" ? "Confirm receipt" : "Confirm collection"} <Check size={14} /></button></div>
-        </section>
-      </div>}
+        </form>
+      </ModalShell>}
     </>
   );
 }
 
 function DeliveriesWorkspace({ module, shipments, deliveries, canWrite, onCreateDelivery, onDeliveryAction }: Pick<Props, "module" | "shipments" | "deliveries" | "canWrite" | "onCreateDelivery" | "onDeliveryAction">) {
-  const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const [assignmentOpen, setAssignmentOpen] = useState(false);
+  const [outcomeOpen, setOutcomeOpen] = useState(false);
+  const [assignmentError, setAssignmentError] = useState("");
+  const [outcomeError, setOutcomeError] = useState("");
+  const [assignmentSubmitting, setAssignmentSubmitting] = useState(false);
+  const [outcomeSubmitting, setOutcomeSubmitting] = useState(false);
+  const [selectedWaybill, setSelectedWaybill] = useState("");
+  const [activeAssignment, setActiveAssignment] = useState<DeliveryAssignment | null>(null);
+  const [outcome, setOutcome] = useState<DeliveryStatus>("Out for delivery");
+  const [recipientName, setRecipientName] = useState("");
+  const [proofNotes, setProofNotes] = useState("");
   const eligible = shipments.filter((shipment) => ["Awaiting collection", "At pickup station", "Arrived at destination station", "Delivery attempted"].includes(shipment.status) && !deliveries.some((job) => job.waybill === shipment.id && ["Assigned", "Out for delivery"].includes(job.status)));
+  const filteredDeliveries = deliveries.filter((assignment) => {
+    const shipment = shipments.find((item) => item.id === assignment.waybill);
+    return `${assignment.id} ${assignment.waybill} ${assignment.rider} ${assignment.riderPhone ?? ""} ${assignment.route} ${assignment.status} ${shipment?.recipient ?? ""}`.toLowerCase().includes(query.trim().toLowerCase());
+  });
 
-  function assign(event: FormEvent<HTMLFormElement>) {
+  function openAssignment() {
+    setSelectedWaybill("");
+    setAssignmentError("");
+    setAssignmentOpen(true);
+  }
+
+  function openOutcome(assignment: DeliveryAssignment) {
+    setActiveAssignment(assignment);
+    setOutcome(assignment.status === "Out for delivery" ? "Delivered" : "Out for delivery");
+    setRecipientName("");
+    setProofNotes("");
+    setOutcomeError("");
+    setOutcomeOpen(true);
+  }
+
+  async function assign(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const values = new FormData(event.currentTarget);
-    const waybill = String(values.get("waybill"));
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    const waybill = String(values.get("waybill") ?? "");
     const shipment = eligible.find((item) => item.id === waybill);
     if (!shipment) {
-      setError("Select an eligible shipment that is not already assigned to an active delivery.");
+      setAssignmentError("Select an eligible shipment that is not already assigned to an active delivery.");
       return;
     }
-    const rider = String(values.get("rider")).trim();
+    const rider = String(values.get("rider") ?? "").trim();
     const assignment: DeliveryAssignment = {
       id: `DLV-${waybill}-${deliveries.length + 1}`,
       waybill,
       rider,
-      riderPhone: String(values.get("riderPhone")).trim(),
+      riderPhone: String(values.get("riderPhone") ?? "").trim(),
       route: `${shipment.station} → ${shipment.deliveryAddress || shipment.to}`,
-      instructions: String(values.get("instructions")).trim(),
-      scheduledAt: String(values.get("scheduledAt")),
+      instructions: String(values.get("instructions") ?? "").trim(),
+      scheduledAt: String(values.get("scheduledAt") ?? ""),
       status: "Assigned",
       attemptCount: 0,
     };
-    setError("");
-    onCreateDelivery(assignment);
-    event.currentTarget.reset();
+    setAssignmentError("");
+    setAssignmentSubmitting(true);
+    try {
+      const saved = await onCreateDelivery(assignment);
+      if (saved) {
+        form.reset();
+        setAssignmentOpen(false);
+      } else {
+        setAssignmentError("The delivery assignment was not saved. Review the notification and try again.");
+      }
+    } finally {
+      setAssignmentSubmitting(false);
+    }
+  }
+
+  async function saveOutcome(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!activeAssignment) return;
+    if (outcome === "Delivered" && !recipientName.trim()) {
+      setOutcomeError("Enter the name of the person who received the parcel.");
+      return;
+    }
+    if (outcome !== "Out for delivery" && !proofNotes.trim()) {
+      setOutcomeError("Add handover or delivery-attempt notes.");
+      return;
+    }
+    setOutcomeError("");
+    setOutcomeSubmitting(true);
+    try {
+      const saved = await onDeliveryAction(activeAssignment.id, outcome, recipientName.trim(), proofNotes.trim());
+      if (saved) setOutcomeOpen(false);
+      else setOutcomeError("The delivery update was not saved. Review the notification and try again.");
+    } finally {
+      setOutcomeSubmitting(false);
+    }
   }
 
   return (
     <>
-      <PageHeader module={module} />
-      <div className="workflow-layout">
-        <section className="panel workflow-card">
-          <div className="panel-heading"><div><h2>Assign delivery run</h2><p>Assign an unassigned parcel to a rider and scheduled route.</p></div></div>
-          <form className="workflow-form" onSubmit={assign}>
-            <SearchableSelect
-              label="Eligible shipment"
-              name="waybill"
-              options={eligible.map((shipment) => ({ value: shipment.id, label: `${shipment.id} · ${shipment.recipient} · ${shipment.status}` }))}
-              placeholder="Select shipment"
-              required
-              defaultValue=""
-            />
-            <label>Rider / delivery agent<input name="rider" required placeholder="Rider name or staff reference" /></label>
-            <label>Rider phone<input name="riderPhone" type="tel" placeholder="+254 7XX XXX XXX" /></label>
-            <label>Scheduled delivery<input name="scheduledAt" type="datetime-local" defaultValue={currentTime()} required /></label>
-            <label>Delivery instructions<textarea name="instructions" rows={3} placeholder="Safe handover instructions" /></label>
-            {error && <p className="form-error" role="alert">{error}</p>}
-            <button className="button button-primary" disabled={!canWrite}><Truck size={15} /> Assign rider</button>
-          </form>
-        </section>
-        <section className="panel workflow-card">
-          <div className="panel-heading"><div><h2>Delivery assignments</h2><p>Record attempts and recipient confirmation.</p></div><span>{deliveries.length} total</span></div>
-          <div className="delivery-assignment-list">{deliveries.map((assignment) => {
-            const shipment = shipments.find((item) => item.id === assignment.waybill);
-            return <article key={assignment.id}>
-              <div className="manifest-head"><div><span className="eyebrow">{assignment.id}</span><h3>{assignment.waybill}</h3><p>{shipment?.recipient ?? "Shipment record not found"} · Rider {assignment.rider}</p></div><span className={`status-badge ${assignment.status.toLowerCase().replaceAll(" ", "-")}`}>{assignment.status}</span></div>
-              <div className="manifest-info"><div><span>Route</span><strong>{assignment.route}</strong></div><div><span>Scheduled</span><strong>{assignment.scheduledAt}</strong></div><div><span>Attempts</span><strong>{assignment.attemptCount}</strong></div></div>
-              {assignment.instructions && <p className="workflow-note">{assignment.instructions}</p>}
-              {["Assigned", "Delivery attempted"].includes(assignment.status) && canWrite && <button className="button button-outline button-small" onClick={() => onDeliveryAction(assignment.id, "Out for delivery", "", "")}>{assignment.status === "Delivery attempted" ? "Retry delivery" : "Start delivery run"}</button>}
-              {["Assigned", "Out for delivery", "Delivery attempted"].includes(assignment.status) && canWrite && <form className="delivery-outcome-form" onSubmit={(event) => {
-                event.preventDefault();
-                const values = new FormData(event.currentTarget);
-                const status = String(values.get("outcome")) as DeliveryStatus;
-                onDeliveryAction(assignment.id, status, String(values.get("recipientName")).trim(), String(values.get("proofNotes")).trim());
-              }}>
-                <SearchableSelect
-                  label="Outcome"
-                  name="outcome"
-                  options={[
-                    { value: "Delivered", label: "Delivered" },
-                    { value: "Delivery attempted", label: "Attempted — not delivered" },
-                    { value: "Returned to station", label: "Return to station" },
-                  ]}
-                  defaultValue="Delivered"
-                />
-                <label>Recipient / contact name<input name="recipientName" placeholder="Required for delivery; leave blank for failed attempt" /></label>
-                <label>Proof / attempt notes<textarea name="proofNotes" rows={2} placeholder="Describe handover or reason delivery failed" required /></label>
-                <button className="button button-primary button-small"><Check size={14} /> Record outcome</button>
-              </form>}
-              {assignment.proofNotes && <p className="workflow-note">Outcome details: {assignment.recipientName ? `${assignment.recipientName} · ` : ""}{assignment.proofNotes}</p>}
-            </article>;
-          })}
-          {deliveries.length === 0 && <div className="empty-workflow"><Truck size={22} /><strong>No assigned deliveries</strong><span>Create an assignment from an eligible shipment.</span></div>}
-          </div>
-        </section>
-      </div>
+      <PageHeader module={module}>
+        <button className="button button-primary" disabled={!canWrite || eligible.length === 0} onClick={openAssignment} type="button"><Plus size={15} /> Assign delivery</button>
+      </PageHeader>
+      <section className="panel full-table-panel">
+        <div className="panel-heading workflow-panel-heading"><div><h2>Delivery assignments</h2><p>{deliveries.length} assignments · Record attempts and recipient confirmation.</p></div></div>
+        <SharedDataTable
+          ariaLabel="Delivery assignments"
+          toolbar={<div className="table-toolbar">
+            <label className="search-field module-search"><Search size={15} /><input aria-label="Search delivery assignments" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search waybill, recipient, rider or route" /></label>
+            <div className="toolbar-actions"><span className="table-record-count">{filteredDeliveries.length} of {deliveries.length} assignments</span></div>
+          </div>}
+          tableClassName="shipment-table delivery-assignment-table"
+        >
+          <thead><tr><th>Waybill / recipient</th><th>Rider</th><th>Route</th><th>Scheduled</th><th>Status</th><th>Attempts</th><th>Outcome notes</th><th>Action</th></tr></thead>
+          <tbody>
+            {filteredDeliveries.map((assignment) => {
+              const shipment = shipments.find((item) => item.id === assignment.waybill);
+              const scheduled = new Date(assignment.scheduledAt);
+              const scheduledLabel = Number.isNaN(scheduled.getTime()) ? assignment.scheduledAt : scheduled.toLocaleString();
+              const active = ["Assigned", "Out for delivery", "Delivery attempted"].includes(assignment.status);
+              return <tr key={assignment.id}>
+                <td title={assignment.instructions || undefined}><strong>{assignment.waybill}</strong><small>{shipment?.recipient ?? "Shipment record unavailable"} · {assignment.id}</small></td>
+                <td><strong>{assignment.rider}</strong><small>{assignment.riderPhone || "No phone recorded"}</small></td>
+                <td>{assignment.route}</td>
+                <td>{scheduledLabel}</td>
+                <td><span className={`status-badge ${assignment.status.toLowerCase().replaceAll(" ", "-")}`}>{assignment.status}</span></td>
+                <td>{assignment.attemptCount}</td>
+                <td>{assignment.proofNotes ? <><strong>{assignment.recipientName || "Delivery note"}</strong><small>{assignment.proofNotes}</small></> : <span className="muted-cell">No outcome recorded</span>}</td>
+                <td>{active
+                  ? <button className="button button-outline button-small" disabled={!canWrite} onClick={() => openOutcome(assignment)} type="button">Manage</button>
+                  : <span className="muted-cell">Closed</span>}</td>
+              </tr>;
+            })}
+            {filteredDeliveries.length === 0 && <tr><td className="empty-row" colSpan={8}><TableEmptyState
+              icon={Truck}
+              title={deliveries.length ? "No assignments match these filters" : "No delivery assignments yet"}
+              description={deliveries.length ? "Try another search term." : eligible.length ? "Create an assignment for an eligible parcel to begin delivery tracking." : "Eligible shipments will appear here after they are available for home delivery."}
+              action={canWrite && eligible.length > 0 ? <button className="text-button" onClick={openAssignment} type="button">Assign a delivery <Plus size={13} /></button> : undefined}
+            /></td></tr>}
+          </tbody>
+        </SharedDataTable>
+      </section>
       <p className="workflow-note"><ShieldCheck size={14} /> Record the handover recipient and delivery notes. Photo or signature proof requires a configured secure file-storage provider.</p>
+
+      {assignmentOpen && <ModalShell
+        titleId="delivery-assignment-title"
+        eyebrow="DELIVERY OPERATIONS"
+        title="Assign a delivery"
+        description="Select an eligible shipment and record the assigned rider, schedule, and handover instructions."
+        onClose={() => setAssignmentOpen(false)}
+        closeLabel="Close delivery assignment"
+        closeDisabled={assignmentSubmitting}
+        className="delivery-assignment-modal"
+        footer={<div className="modal-actions">
+          <button type="button" className="button button-outline" disabled={assignmentSubmitting} onClick={() => setAssignmentOpen(false)}>Cancel</button>
+          <button form="delivery-assignment-form" className="button button-primary" type="submit" disabled={assignmentSubmitting || !selectedWaybill}>
+            {assignmentSubmitting ? <><LoaderCircle className="animate-spin" size={14} /> Assigning…</> : <><Truck size={14} /> Assign rider</>}
+          </button>
+        </div>}
+      >
+        <form id="delivery-assignment-form" className="workflow-form" onSubmit={(event) => void assign(event)}>
+          <SearchableSelect
+            label="Eligible shipment"
+            name="waybill"
+            options={eligible.map((shipment) => ({ value: shipment.id, label: `${shipment.id} · ${shipment.recipient} · ${shipment.status}` }))}
+            placeholder="Select shipment"
+            required
+            value={selectedWaybill}
+            onChange={setSelectedWaybill}
+          />
+          <label>Rider / delivery agent<input name="rider" required placeholder="Enter rider name or staff reference" /></label>
+          <label>Rider phone<input name="riderPhone" type="tel" placeholder="Enter rider contact number" /></label>
+          <label>Scheduled delivery<input name="scheduledAt" type="datetime-local" defaultValue={currentTime()} required /></label>
+          <label>Delivery instructions<textarea name="instructions" rows={3} placeholder="Optional safe-handover or access instructions" /></label>
+          {eligible.length === 0 && <p className="form-error" role="status">There are no shipments currently eligible for home delivery.</p>}
+          {assignmentError && <p className="form-error" role="alert">{assignmentError}</p>}
+        </form>
+      </ModalShell>}
+
+      {outcomeOpen && activeAssignment && <ModalShell
+        titleId="delivery-outcome-title"
+        eyebrow="DELIVERY UPDATE"
+        title="Manage delivery"
+        description={`${activeAssignment.waybill} · ${activeAssignment.rider}`}
+        onClose={() => setOutcomeOpen(false)}
+        closeLabel="Close delivery update"
+        closeDisabled={outcomeSubmitting}
+        className="delivery-outcome-modal"
+        footer={<div className="modal-actions">
+          <button type="button" className="button button-outline" disabled={outcomeSubmitting} onClick={() => setOutcomeOpen(false)}>Cancel</button>
+          <button form="delivery-outcome-form" className="button button-primary" type="submit" disabled={outcomeSubmitting}>
+            {outcomeSubmitting ? <><LoaderCircle className="animate-spin" size={14} /> Saving…</> : <><Check size={14} /> {outcome === "Out for delivery" ? "Start delivery run" : "Record outcome"}</>}
+          </button>
+        </div>}
+      >
+        <form id="delivery-outcome-form" className="workflow-form" onSubmit={(event) => void saveOutcome(event)}>
+          <SearchableSelect
+            label="Delivery status"
+            name="outcome"
+            options={[
+              { value: "Out for delivery", label: "Out for delivery" },
+              { value: "Delivered", label: "Delivered" },
+              { value: "Delivery attempted", label: "Delivery attempted" },
+              { value: "Returned to station", label: "Returned to station" },
+            ]}
+            value={outcome}
+            onChange={(value) => { setOutcome(value as DeliveryStatus); setOutcomeError(""); }}
+          />
+          {outcome === "Delivered" && <label>Recipient name<input value={recipientName} onChange={(event) => setRecipientName(event.target.value)} required placeholder="Name of the person who received the parcel" /></label>}
+          {outcome !== "Out for delivery" && <label>Proof / attempt notes<textarea value={proofNotes} onChange={(event) => setProofNotes(event.target.value)} rows={3} required placeholder={outcome === "Delivered" ? "Record handover details or proof reference" : "Explain why delivery was unsuccessful or returned"} /></label>}
+          {outcomeError && <p className="form-error" role="alert">{outcomeError}</p>}
+        </form>
+      </ModalShell>}
     </>
   );
 }
@@ -770,41 +1075,83 @@ function TransferWorkspace({ module, shipments, stations, canWrite, stationScope
     && (!stationScoped || shipment.from === currentStation?.name),
   );
   const [message, setMessage] = useState("");
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [selectedWaybill, setSelectedWaybill] = useState("");
+  const [destination, setDestination] = useState("");
+  const [reference, setReference] = useState("");
+  const [error, setError] = useState("");
+  const receivingStations = stations.filter((item) => item.status !== "Closed");
+
+  function openTransfer(shipment?: Shipment) {
+    setSelectedWaybill(shipment?.id ?? "");
+    setDestination("");
+    setReference("");
+    setError("");
+    setMessage("");
+    setTransferOpen(true);
+  }
+
   function transfer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const values = new FormData(event.currentTarget);
-    const shipment = shipments.find((item) => item.id === values.get("waybill"));
-    const destination = String(values.get("destination"));
+    const shipment = eligible.find((item) => item.id === selectedWaybill);
     if (!shipment || !destination || destination === shipment.to) {
-      setMessage("Choose a shipment and a different destination station.");
+      setError("Choose an eligible shipment and a receiving station different from its current destination.");
       return;
     }
-    onTransition(shipment.id, shipment.status, `Inter-station transfer rerouted to ${destination}.`, shipment.from, destination);
+    const transferDetail = `Inter-station transfer rerouted to ${destination}${reference.trim() ? `; reference ${reference.trim()}` : ""}.`;
+    onTransition(shipment.id, shipment.status, transferDetail, shipment.from, destination);
     setMessage(`${shipment.id} destination updated to ${destination}. Dispatch it on the assigned route when ready.`);
-    event.currentTarget.reset();
+    setTransferOpen(false);
   }
-  return <><PageHeader module={module} /><section className="workflow-layout">
-    <article className="panel workflow-card"><div className="panel-heading"><div><h2>Start station transfer</h2><p>Transfer updates the shared waybill history.</p></div></div><form className="workflow-form" onSubmit={transfer}>
-      <SearchableSelect
-        label="Shipment"
-        name="waybill"
-        options={eligible.map((item) => ({ value: item.id, label: `${item.id} · ${item.station} · ${item.status}` }))}
-        placeholder="Select eligible parcel"
-        required
-        defaultValue=""
-      />
-      <SearchableSelect
-        label="Receiving station"
-        name="destination"
-        options={stations.filter((item) => item.status !== "Closed").map((item) => ({ value: item.name, label: item.name }))}
-        placeholder="Select station"
-        required
-        defaultValue=""
-      />
-      <label>Transfer reference<input name="reference" placeholder="Optional handover reference" /></label>
-      {message && <p role="status" className="workflow-success">{message}</p>}
-      <button className="button button-primary" disabled={!canWrite}><Truck size={15} /> Create transfer</button>
-    </form></article>
-    <DataTable mode="transfers" shipments={shipments.filter((item) => item.status === "In transit")} onTransition={onTransition} canWrite={canWrite} />
-  </section></>;
+  return <>
+    <PageHeader module={module}>
+      <button className="button button-primary" disabled={!canWrite || eligible.length === 0 || receivingStations.length === 0} onClick={() => openTransfer()} type="button"><Plus size={15} /> Start station transfer</button>
+    </PageHeader>
+    {message && <p role="status" className="workflow-success transfer-success">{message}</p>}
+    <DataTable
+      mode="transfers"
+      shipments={eligible}
+      onTransition={onTransition}
+      canWrite={canWrite}
+      stationScoped={stationScoped}
+      currentStation={currentStation}
+      onTransferRequest={openTransfer}
+    />
+    {transferOpen && <ModalShell
+      titleId="station-transfer-title"
+      eyebrow="INTER-STATION TRANSFER"
+      title="Reroute shipment"
+      description="Choose the receiving station. The updated destination and transfer reference will be added to the waybill history."
+      onClose={() => setTransferOpen(false)}
+      closeLabel="Close station transfer"
+      className="station-transfer-modal"
+      footer={<div className="modal-actions">
+        <button type="button" className="button button-outline" onClick={() => setTransferOpen(false)}>Cancel</button>
+        <button form="station-transfer-form" className="button button-primary" type="submit" disabled={!canWrite || !selectedWaybill || !destination}><Truck size={14} /> Update destination</button>
+      </div>}
+    >
+      <form id="station-transfer-form" className="workflow-form" onSubmit={transfer}>
+        <SearchableSelect
+          label="Eligible shipment"
+          name="waybill"
+          options={eligible.map((item) => ({ value: item.id, label: `${item.id} · ${item.station} · ${item.status}` }))}
+          placeholder="Select eligible parcel"
+          required
+          value={selectedWaybill}
+          onChange={setSelectedWaybill}
+        />
+        <SearchableSelect
+          label="Receiving station"
+          name="destination"
+          options={receivingStations.map((item) => ({ value: item.name, label: item.name }))}
+          placeholder="Select station"
+          required
+          value={destination}
+          onChange={(value) => { setDestination(value); setError(""); }}
+        />
+        <label>Transfer reference<input value={reference} onChange={(event) => setReference(event.target.value)} placeholder="Optional handover reference" /></label>
+        {error && <p role="alert" className="form-error">{error}</p>}
+      </form>
+    </ModalShell>}
+  </>;
 }

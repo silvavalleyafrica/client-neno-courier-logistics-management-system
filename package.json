@@ -3,29 +3,41 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --port 3002",
-    "build": "next build",
-    "start": "next start --port 3002",
+    "dev": "concurrently -k -n api,web \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "cross-env API_PORT=3003 tsx watch server/index.ts",
+    "dev:web": "vite --host 0.0.0.0 --port 3002",
+    "build": "tsc --noEmit && vite build",
+    "start": "cross-env NODE_ENV=production API_PORT=3002 tsx server/index.ts",
+    "preview": "npm run start",
     "lint": "eslint .",
     "db:migrate": "node --env-file=.env scripts/migrate.mjs"
   },
   "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^5.1.0",
     "libphonenumber-js": "^1.13.19",
     "lucide-react": "^0.468.0",
-    "next": "^16.4.6",
     "pg": "^8.23.1",
     "qrcode.react": "^4.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "server-only": "^0.0.1"
+    "react-router-dom": "^7.1.1"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/express": "^5.0.0",
     "@types/node": "^22.10.2",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "cross-env": "^7.0.3",
     "eslint": "^10.15.0",
-    "eslint-config-next": "^16.4.6",
-    "typescript": "^5.7.2"
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.18.2",
+    "vite": "^6.0.7"
   }
 }

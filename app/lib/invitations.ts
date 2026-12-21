@@ -1,4 +1,3 @@
-import "server-only";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { getMasterDatabase } from "./database";
 import { hashPassword } from "./auth";

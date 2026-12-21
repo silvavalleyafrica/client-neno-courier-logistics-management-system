@@ -1,9 +1,8 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import Link from "next/link";
 import { ArrowRight, Check, MapPin, Package, Search, Truck } from "lucide-react";
-import { useRouter } from "next/navigation";
+import Link, { useRouter } from "../lib/navigation";
 
 type TrackingResult = {
   waybill: string;

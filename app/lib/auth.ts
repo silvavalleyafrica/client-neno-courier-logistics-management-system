@@ -1,7 +1,9 @@
-import "server-only";
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
-import { cookies } from "next/headers";
 import type { PoolClient } from "pg";
+import {
+  getRequestCookie,
+  setResponseCookie,
+} from "./request-context";
 import {
   checkTenantDatabaseReadiness,
   getMasterDatabase,
@@ -91,15 +93,10 @@ function hashSessionToken(token: string) {
 }
 
 async function setSessionCookie(token: string, expiresAt: Date) {
-  const cookieStore = await cookies();
-  cookieStore.set(sessionCookieName, token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    expires: expiresAt,
-    maxAge: sessionLifetimeSeconds,
-  });
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  setResponseCookie(
+    `${sessionCookieName}=${token}; Path=/; HttpOnly; SameSite=Lax; Expires=${expiresAt.toUTCString()}; Max-Age=${sessionLifetimeSeconds}${secure}`,
+  );
 }
 
 async function insertSession(
@@ -344,8 +341,7 @@ export async function loginUser(email: string, password: string, tenantIdentifie
 }
 
 export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
-  const cookieStore = await cookies();
-  const token = cookieStore.get(sessionCookieName)?.value;
+  const token = getRequestCookie(sessionCookieName);
   if (!token) return null;
 
   const result = await getMasterDatabase().query<AuthenticatedUser>(
@@ -401,8 +397,7 @@ async function replacePlatformAdminSession(
   platformAccess: boolean,
   eventType: "platform.organization.access.started" | "platform.organization.access.ended",
 ) {
-  const cookieStore = await cookies();
-  const currentToken = cookieStore.get(sessionCookieName)?.value;
+  const currentToken = getRequestCookie(sessionCookieName);
   if (!currentToken) return null;
 
   const currentHash = hashSessionToken(currentToken);
@@ -574,8 +569,7 @@ export async function returnToPlatformAdminSession(): Promise<PlatformTenantAcce
 }
 
 export async function selectUserWorkspace(userId: string, tenantPublicId: string) {
-  const cookieStore = await cookies();
-  const token = cookieStore.get(sessionCookieName)?.value;
+  const token = getRequestCookie(sessionCookieName);
   if (!token) return false;
   const client = await getMasterDatabase().connect();
   try {
@@ -617,8 +611,7 @@ export async function selectUserWorkspace(userId: string, tenantPublicId: string
 }
 
 export async function logoutCurrentSession() {
-  const cookieStore = await cookies();
-  const token = cookieStore.get(sessionCookieName)?.value;
+  const token = getRequestCookie(sessionCookieName);
   if (token) {
     await getMasterDatabase().query(
       `UPDATE auth_sessions
@@ -627,7 +620,9 @@ export async function logoutCurrentSession() {
       [hashSessionToken(token)],
     );
   }
-  cookieStore.delete(sessionCookieName);
+  setResponseCookie(
+    `${sessionCookieName}=; Path=/; HttpOnly; SameSite=Lax; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0${process.env.NODE_ENV === "production" ? "; Secure" : ""}`,
+  );
 }
 
 export const authPasswordPolicy = {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import Link from "next/link";
+import Link from "../lib/navigation";
 import {
   Activity,
   AlertTriangle,
@@ -11,6 +11,7 @@ import {
   Clock3,
   CreditCard,
   Database,
+  Download,
   LoaderCircle,
   Search,
   ShieldCheck,
@@ -134,6 +135,65 @@ function OverviewMetric({
 }
 
 export function PlatformAuditLogView({ events }: { events: PlatformAuditEvent[] }) {
+  const [query, setQuery] = useState("");
+  const [eventType, setEventType] = useState("all");
+  const [pageSize, setPageSize] = useState(10);
+  const [currentPage, setCurrentPage] = useState(1);
+  const eventTypes = useMemo(
+    () => Array.from(new Set(events.map((event) => event.eventType))).sort(),
+    [events],
+  );
+  const filteredEvents = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return events.filter((event) => {
+      const matchesType = eventType === "all" || event.eventType === eventType;
+      const searchable = [
+        event.eventType,
+        eventLabel(event.eventType),
+        event.actorName,
+        event.actorEmail,
+        event.tenantName,
+        event.entityType,
+        event.entityId,
+        ...Object.entries(event.details ?? {}).map(([key, value]) => `${key} ${String(value)}`),
+      ].filter(Boolean).join(" ").toLowerCase();
+      return matchesType && (!needle || searchable.includes(needle));
+    });
+  }, [eventType, events, query]);
+  const pageCount = Math.max(1, Math.ceil(filteredEvents.length / pageSize));
+  const visiblePage = Math.min(currentPage, pageCount);
+  const pageEvents = filteredEvents.slice((visiblePage - 1) * pageSize, visiblePage * pageSize);
+
+  function clearFilters() {
+    setQuery("");
+    setEventType("all");
+    setCurrentPage(1);
+  }
+
+  function exportEvents() {
+    const columns = ["Event", "Actor", "Actor email", "Organization", "Entity", "Entity ID", "Date & time", "Details"];
+    const rows = filteredEvents.map((event) => [
+      event.eventType,
+      event.actorName ?? "System",
+      event.actorEmail ?? "",
+      event.tenantName ?? "Platform-wide",
+      event.entityType ?? "",
+      event.entityId ?? "",
+      formatDate(event.createdAt),
+      Object.entries(event.details ?? {}).map(([key, value]) => `${key}: ${String(value)}`).join(" · "),
+    ]);
+    const csvValue = (value: string) => `"${value.replaceAll('"', '""')}"`;
+    const csv = [columns, ...rows].map((row) => row.map(csvValue).join(",")).join("\r\n");
+    const href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = href;
+    link.download = "platform-audit-events.csv";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+  }
+
   return (
     <div className="platform-admin-content">
       <nav className="platform-breadcrumb" aria-label="Breadcrumb"><span>Platform</span><span>/</span><strong>Audit log</strong></nav>
@@ -141,14 +201,71 @@ export function PlatformAuditLogView({ events }: { events: PlatformAuditEvent[] 
         <div><span className="platform-eyebrow"><ShieldCheck size={15} /> SECURITY & COMPLIANCE</span><h1>Platform audit log</h1><p>Review administrative access and organization lifecycle events recorded in the master database.</p></div>
         <span className="platform-live-pill"><i /> Latest {events.length} events</span>
       </section>
-      <section className="platform-panel">
+      <section className="platform-panel platform-audit-panel">
         <div className="platform-panel-heading"><div><h2>Administrative activity</h2><p>Newest events first · Audit records are retained in the platform database.</p></div></div>
-        <DataTable ariaLabel="Platform audit events" scrollClassName="platform-table-wrap" tableClassName="platform-table platform-audit-table">
+        <DataTable
+          ariaLabel="Platform audit events"
+          scrollClassName="platform-table-wrap"
+          tableClassName="platform-table platform-audit-table"
+          toolbar={<div className="platform-audit-toolbar">
+            <label className="platform-audit-search">
+              <Search size={16} aria-hidden="true" />
+              <input
+                aria-label="Search audit events"
+                placeholder="Search events, actors or organizations"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setCurrentPage(1);
+                }}
+              />
+            </label>
+            <div className="platform-audit-controls">
+              <label className="platform-audit-filter">
+                <span>Event type</span>
+                <select
+                  aria-label="Filter audit events by type"
+                  value={eventType}
+                  onChange={(event) => {
+                    setEventType(event.target.value);
+                    setCurrentPage(1);
+                  }}
+                >
+                  <option value="all">All event types</option>
+                  {eventTypes.map((type) => <option key={type} value={type}>{eventLabel(type)}</option>)}
+                </select>
+              </label>
+              <button className="platform-button platform-button-secondary" onClick={exportEvents} disabled={filteredEvents.length === 0} type="button">
+                <Download size={14} /> Export CSV
+              </button>
+              <button className="platform-button platform-button-secondary" onClick={clearFilters} disabled={!query && eventType === "all"} type="button">
+                Clear filters
+              </button>
+            </div>
+          </div>}
+          footer={<div className="platform-audit-pagination">
+            <span>Showing {filteredEvents.length ? (visiblePage - 1) * pageSize + 1 : 0}–{Math.min(visiblePage * pageSize, filteredEvents.length)} of {filteredEvents.length} filtered events · {events.length} total</span>
+            <div>
+              <label>
+                <span className="sr-only">Rows per page</span>
+                <select aria-label="Audit events per page" value={pageSize} onChange={(event) => {
+                  setPageSize(Number(event.target.value));
+                  setCurrentPage(1);
+                }}>
+                  {[10, 25, 50].map((size) => <option key={size} value={size}>{size} rows</option>)}
+                </select>
+              </label>
+              <button className="platform-button platform-button-secondary" disabled={visiblePage === 1} onClick={() => setCurrentPage(visiblePage - 1)} type="button">Previous</button>
+              <span>{visiblePage} / {pageCount}</span>
+              <button className="platform-button platform-button-secondary" disabled={visiblePage === pageCount} onClick={() => setCurrentPage(visiblePage + 1)} type="button">Next</button>
+            </div>
+          </div>}
+        >
             <thead><tr><th>EVENT</th><th>ACTOR</th><th>ORGANIZATION</th><th>ENTITY</th><th>DATE & TIME</th><th>DETAILS</th></tr></thead>
             <tbody>
-              {events.map((event) => (
+              {pageEvents.map((event) => (
                 <tr key={event.id}>
-                  <td><span className="platform-audit-event"><ShieldCheck size={14} />{eventLabel(event.eventType)}</span></td>
+                  <td><span className="platform-audit-event" title={eventLabel(event.eventType)}><ShieldCheck size={14} /><span>{eventLabel(event.eventType)}</span></span></td>
                   <td><span className="platform-owner">{event.actorName ?? "System"}</span><small className="platform-cell-sub">{event.actorEmail ?? "Automated event"}</small></td>
                   <td>{event.tenantName ?? "Platform-wide"}</td>
                   <td>{event.entityType ? `${event.entityType}${event.entityId ? ` · ${event.entityId.slice(0, 8)}` : ""}` : "—"}</td>
@@ -156,10 +273,10 @@ export function PlatformAuditLogView({ events }: { events: PlatformAuditEvent[] 
                   <td><code className="platform-json-summary">{Object.keys(event.details ?? {}).length ? Object.entries(event.details).map(([key, value]) => `${key}: ${String(value)}`).join(" · ") : "No additional details"}</code></td>
                 </tr>
               ))}
-              {events.length === 0 && <tr><td className="platform-empty-cell" colSpan={6}><Activity size={20} /><strong>No audit events yet</strong><span>Platform actions will be listed here.</span></td></tr>}
+              {filteredEvents.length === 0 && <tr><td className="platform-empty-cell" colSpan={6}><Activity size={20} /><strong>{events.length === 0 ? "No audit events yet" : "No matching audit events"}</strong><span>{events.length === 0 ? "Platform actions will be listed here." : "Try another search or event type."}</span></td></tr>}
             </tbody>
         </DataTable>
-        <div className="platform-panel-footer"><span>Showing {events.length} recent platform events</span><span><ShieldCheck size={14} /> Master database audit trail</span></div>
+        <div className="platform-panel-footer"><span>Events are ordered newest first</span><span><ShieldCheck size={14} /> Master database audit trail</span></div>
       </section>
     </div>
   );

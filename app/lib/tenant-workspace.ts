@@ -274,7 +274,7 @@ export async function loadTenantWorkspace(
          COALESCE(driver_employee.fields->>'phone', vehicle.default_driver_phone) AS default_driver_phone,
          vehicle.driver_employee_id,
          LOWER(driver_employee.status) AS driver_employee_status,
-         driver_employee.fields->>'jobTitle' AS driver_job_title,
+         driver_employee.fields->>'department' AS driver_department,
          driver_employee.fields->>'email' AS driver_email,
          vehicle.updated_at,
          NOT EXISTS (
@@ -477,7 +477,7 @@ export async function loadTenantWorkspace(
         && row.available
         && row.driver_employee_id
         && row.driver_employee_status === "active"
-        && row.driver_job_title?.toLowerCase().includes("driver")
+        && row.driver_department?.trim().toLowerCase() === "driver"
         && row.driver_email
         && row.default_driver_name
         && row.default_driver_phone)

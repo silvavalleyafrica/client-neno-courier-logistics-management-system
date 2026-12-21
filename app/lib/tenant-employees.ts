@@ -47,10 +47,10 @@ export async function loadActiveDriverEmployee(client: PoolClient, employeeId: s
   );
   const employee = result.rows[0];
   if (!employee || employee.status.toLowerCase() !== "active"
-    || !employee.fields.jobTitle?.toLowerCase().includes("driver")
+    || employee.fields.department?.trim().toLowerCase() !== "driver"
     || !employee.fields.email?.trim()
     || !employee.fields.phone?.trim()) {
-    throw new TenantApiError("Choose an active HR employee with a driver job title, work email, and phone number.");
+    throw new TenantApiError("Choose an active employee in the Driver department with a work email and phone number.");
   }
   return { name: employee.name, phone: employee.fields.phone.trim() };
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter } from "../lib/navigation";
 import { ArrowRight, LoaderCircle, MailCheck, ShieldCheck } from "lucide-react";
 
 type FormNotice = { error?: string; message?: string };

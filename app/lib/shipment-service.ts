@@ -235,7 +235,7 @@ export async function insertShipment(
       input.discount,
       tax,
       input.paymentMethod,
-      input.paymentStatus,
+      input.paymentStatus === "Paid — manually recorded" ? "Paid" : "Awaiting payment",
       input.internalNotes,
       user.id,
     ],
@@ -274,6 +274,8 @@ export async function insertShipment(
           : "Generated with the shipment booking.",
         JSON.stringify({
           customer: input.sender,
+          senderPhone: input.senderPhone ?? "",
+          senderEmail: input.senderEmail ?? "",
           waybill,
           service: input.service,
           subtotal: String(subtotal),

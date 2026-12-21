@@ -1,6 +1,6 @@
 # Cargo360 by Silva Valley Technologies
 
-A multi-organization Next.js logistics platform by Silva Valley Technologies. Neno Courier is the initial tenant workspace.
+A multi-organization Vite and Node logistics platform by Silva Valley Technologies. Neno Courier is the initial tenant workspace.
 
 ## Run locally
 
@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-Open [http://localhost:3002](http://localhost:3002). Both the development server and the production server (`npm run start`) use port 3002 by default.
+Open [http://localhost:3002](http://localhost:3002). Vite serves the client while the Node API server runs on port 3003 and is proxied by Vite. In production, `npm run start` serves the Vite build and API from port 3002.
 
 ## Database and first administrator
 
@@ -37,7 +37,7 @@ Email uses Resend. Set `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and `APP_BASE_URL`
 
 ## Install as an app
 
-The App Router manifest and 192px/512px icons support browser installation in standalone mode. Use the browser's Install app action while serving locally on `localhost`, or deploy over HTTPS. The manifest is available at `/manifest.webmanifest`.
+The web manifest and 192px/512px icons support browser installation in standalone mode. Use the browser's Install app action while serving locally on `localhost`, or deploy over HTTPS. The manifest is available at `/manifest.webmanifest`.
 
 ## Database-backed workflows
 
@@ -65,7 +65,6 @@ Shipment email notices are dispatched from the tenant outbox through Resend afte
 
 ```bash
 npm run lint
-npx tsc --noEmit
 npm run build
 node --env-file=.env scripts/migrate.mjs
 ```

@@ -1,7 +1,8 @@
 "use client";
 
-import { ArrowRight, Package, Printer, X } from "lucide-react";
+import { ArrowRight, Package, Printer } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
+import ModalShell from "./modal-shell";
 
 export type ShipmentLabelDetails = {
   waybill: string;
@@ -44,21 +45,22 @@ export default function ShipmentLabelModal({
   }).format(new Date(shipment.createdAt));
 
   return (
-    <div
-      className="modal-backdrop shipping-label-print-overlay"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <section className="modal-card shipping-label-dialog" role="dialog" aria-modal="true" aria-labelledby="shipping-label-title">
-        <div className="modal-heading shipping-label-heading">
-          <div>
-            <span className="eyebrow">SHIPMENT BOOKED</span>
-            <h2 id="shipping-label-title">Shipping label ready</h2>
-            <p>Waybill {shipment.waybill} is saved. Print the label and attach it to the parcel.</p>
-          </div>
-          <button className="icon-button" aria-label="Close label" onClick={onClose}><X size={19} /></button>
-        </div>
+      <ModalShell
+        titleId="shipping-label-title"
+        eyebrow="SHIPMENT BOOKED"
+        title="Shipping label ready"
+        description={`Waybill ${shipment.waybill} is saved. Print the label and attach it to the parcel.`}
+        onClose={onClose}
+        closeLabel="Close shipping label"
+        className="shipping-label-dialog"
+        backdropClassName="shipping-label-print-overlay"
+        bodyClassName="shipping-label-dialog-body"
+        footerClassName="shipping-label-dialog-footer"
+        footer={<div className="modal-actions shipping-label-actions">
+          <button type="button" className="button button-outline" onClick={onClose}>Done</button>
+          <button type="button" className="button button-primary" onClick={() => window.print()}><Printer size={16} /> Print shipping label</button>
+        </div>}
+      >
         <div className="shipping-label-print-root">
           <article className="shipping-label" aria-label={`Shipping label for waybill ${shipment.waybill}`}>
             <header className="shipping-label-brand">
@@ -104,11 +106,6 @@ export default function ShipmentLabelModal({
             </div>
           </article>
         </div>
-        <div className="modal-actions shipping-label-actions">
-          <button type="button" className="button button-outline" onClick={onClose}>Done</button>
-          <button type="button" className="button button-primary" onClick={() => window.print()}><Printer size={16} /> Print shipping label</button>
-        </div>
-      </section>
-    </div>
+      </ModalShell>
   );
 }

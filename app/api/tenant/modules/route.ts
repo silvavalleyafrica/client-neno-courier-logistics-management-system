@@ -7,6 +7,11 @@ import {
 } from "@/app/lib/tenant-invoice-payments";
 import { assignDriverToVehicle } from "@/app/lib/tenant-vehicle-assignments";
 import {
+  isInventoryMovementModule,
+  synchronizeInventoryStock,
+} from "@/app/lib/tenant-inventory";
+import { synchronizeAssetDisposal } from "@/app/lib/tenant-assets";
+import {
   apiJson,
   handleApiError,
   isRecord,
@@ -184,6 +189,64 @@ export async function POST(request: Request) {
         }
       });
       return apiJson({ id }, 201);
+    }
+
+    if (moduleEntry.title === "Asset Disposal") {
+      const saved = await withTenantTransaction(context.database, async (client) => {
+        const disposalFields = await synchronizeAssetDisposal(client, { status, fields });
+        await client.query(
+          `INSERT INTO module_records
+             (id, module_key, name, reference, status, owner, location, amount_kes, notes, fields, created_by_user_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::JSONB, $11)`,
+          [
+            id,
+            moduleKey,
+            name,
+            reference,
+            status,
+            owner,
+            location,
+            amount,
+            notes,
+            JSON.stringify(disposalFields),
+            context.user.id,
+          ],
+        );
+        return { id };
+      });
+      return apiJson(saved, 201);
+    }
+
+    if (isInventoryMovementModule(moduleEntry.title)) {
+      const saved = await withTenantTransaction(context.database, async (client) => {
+        await client.query(
+          `INSERT INTO module_records
+             (id, module_key, name, reference, status, owner, location, amount_kes, notes, fields, created_by_user_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::JSONB, $11)`,
+          [
+            id,
+            moduleKey,
+            name,
+            reference,
+            status,
+            owner,
+            location,
+            amount,
+            notes,
+            JSON.stringify(fields),
+            context.user.id,
+          ],
+        );
+        await synchronizeInventoryStock(client, {
+          id,
+          moduleTitle: moduleEntry.title,
+          status,
+          fields,
+          actorUserId: context.user.id,
+        });
+        return { id };
+      });
+      return apiJson(saved, 201);
     }
 
     await context.database.query(

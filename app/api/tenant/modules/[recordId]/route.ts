@@ -6,6 +6,11 @@ import {
 } from "@/app/lib/tenant-invoice-payments";
 import { assignDriverToVehicle } from "@/app/lib/tenant-vehicle-assignments";
 import {
+  isInventoryMovementModule,
+  synchronizeInventoryStock,
+} from "@/app/lib/tenant-inventory";
+import { synchronizeAssetDisposal } from "@/app/lib/tenant-assets";
+import {
   apiJson,
   handleApiError,
   isRecord,
@@ -258,6 +263,122 @@ export async function PATCH(
       return apiJson(updated);
     }
 
+    if (moduleEntry.title === "Asset Disposal") {
+      const updated = await withTenantTransaction(apiContext.database, async (client) => {
+        const existing = await client.query<{
+          module_key: string;
+          status: string;
+          fields: Record<string, string>;
+        }>(
+          `SELECT module_key, status, fields
+           FROM module_records
+           WHERE id = $1
+           FOR UPDATE`,
+          [recordId],
+        );
+        if (!existing.rows[0] || existing.rows[0].module_key !== moduleKey) {
+          throw new TenantApiError("Asset disposal record was not found.", 404);
+        }
+
+        const disposalFields = await synchronizeAssetDisposal(client, {
+          status,
+          fields,
+          previousStatus: existing.rows[0].status,
+          previousFields: existing.rows[0].fields,
+        });
+        await client.query(
+          `UPDATE module_records
+           SET name = $3,
+               reference = $4,
+               status = $5,
+               owner = $6,
+               location = $7,
+               amount_kes = $8,
+               notes = $9,
+               fields = $10::JSONB,
+               updated_at = NOW()
+           WHERE id = $1 AND module_key = $2`,
+          [
+            recordId,
+            moduleKey,
+            name,
+            reference,
+            status,
+            owner,
+            location,
+            amount,
+            notes,
+            JSON.stringify(disposalFields),
+          ],
+        );
+        return { id: recordId };
+      });
+      return apiJson(updated);
+    }
+
+    const existingRecord = await apiContext.database.query<{ module_key: string }>(
+      "SELECT module_key FROM module_records WHERE id = $1",
+      [recordId],
+    );
+    if (!existingRecord.rows[0]) {
+      throw new TenantApiError("Record was not found.", 404);
+    }
+    const existingModule = moduleByKey.get(existingRecord.rows[0].module_key);
+    if (
+      isInventoryMovementModule(existingModule?.title)
+      || isInventoryMovementModule(moduleEntry.title)
+    ) {
+      if (existingRecord.rows[0].module_key !== moduleKey) {
+        throw new TenantApiError("Inventory records cannot be moved to another workspace.", 409);
+      }
+      const updated = await withTenantTransaction(apiContext.database, async (client) => {
+        const existing = await client.query<{ module_key: string }>(
+          `SELECT module_key
+           FROM module_records
+           WHERE id = $1
+           FOR UPDATE`,
+          [recordId],
+        );
+        if (!existing.rows[0] || existing.rows[0].module_key !== moduleKey) {
+          throw new TenantApiError("Inventory record was not found.", 404);
+        }
+        await client.query(
+          `UPDATE module_records
+           SET name = $3,
+               reference = $4,
+               status = $5,
+               owner = $6,
+               location = $7,
+               amount_kes = $8,
+               notes = $9,
+               fields = $10::JSONB,
+               updated_at = NOW()
+           WHERE id = $1 AND module_key = $2`,
+          [
+            recordId,
+            moduleKey,
+            name,
+            reference,
+            status,
+            owner,
+            location,
+            amount,
+            notes,
+            JSON.stringify(fields),
+          ],
+        );
+        await synchronizeInventoryStock(client, {
+          id: recordId,
+          moduleTitle: moduleEntry.title,
+          status,
+          fields,
+          actorUserId: apiContext.user.id,
+        });
+        return { id: recordId };
+      });
+      return apiJson(updated);
+    }
+
     const result = await apiContext.database.query(
       `UPDATE module_records
        SET module_key = $2,
@@ -332,6 +453,36 @@ export async function DELETE(
       [recordId],
     );
     const recordModule = moduleByKey.get(record.rows[0]?.module_key ?? "");
+    if (recordModule?.title === "Asset Disposal") {
+      const deleted = await withTenantTransaction(apiContext.database, async (client) => {
+        const existing = await client.query<{
+          module_key: string;
+          status: string;
+          fields: Record<string, string>;
+        }>(
+          `SELECT module_key, status, fields
+           FROM module_records
+           WHERE id = $1
+           FOR UPDATE`,
+          [recordId],
+        );
+        if (!existing.rows[0] || moduleByKey.get(existing.rows[0].module_key)?.title !== "Asset Disposal") {
+          throw new TenantApiError("Asset disposal record was not found.", 404);
+        }
+        if (existing.rows[0].status === "Completed") {
+          await synchronizeAssetDisposal(client, {
+            status: "Rejected",
+            fields: existing.rows[0].fields,
+            previousStatus: existing.rows[0].status,
+            previousFields: existing.rows[0].fields,
+          });
+        }
+        await client.query("DELETE FROM module_records WHERE id = $1", [recordId]);
+        return { id: recordId };
+      });
+      return apiJson(deleted);
+    }
+
     if (recordModule?.title === "Payments") {
       const deleted = await withTenantTransaction(apiContext.database, async (client) => {
         const existing = await client.query<{
@@ -397,6 +548,35 @@ export async function DELETE(
         return { id: recordId };
       });
       return apiJson(deleted);
+    }
+
+    if (
+      isInventoryMovementModule(recordModule?.title)
+      || recordModule?.title === "Products & Items"
+      || recordModule?.title === "Warehouses"
+    ) {
+      const inventoryReference = await apiContext.database.query<{ referenced: boolean }>(
+        `SELECT
+           EXISTS (
+             SELECT 1
+             FROM inventory_movements
+             WHERE source_record_id = $1
+                OR product_id = $1
+                OR warehouse_id = $1
+           )
+           OR EXISTS (
+             SELECT 1
+             FROM inventory_stock_balances
+             WHERE product_id = $1 OR warehouse_id = $1
+           ) AS referenced`,
+        [recordId],
+      );
+      if (inventoryReference.rows[0]?.referenced) {
+        throw new TenantApiError(
+          "This inventory record has stock history or balances and cannot be deleted. Update its status instead.",
+          409,
+        );
+      }
     }
 
     const assignedVehicle = await apiContext.database.query<{ registration: string }>(

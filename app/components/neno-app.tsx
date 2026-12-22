@@ -56,7 +56,7 @@ import {
   modules,
   slugForModule,
 } from "../data/module-catalog";
-import { ModuleRecord } from "../data/module-records";
+import { ModuleRecord, type InventoryStockLevel } from "../data/module-records";
 import { parseCsv } from "../data/csv";
 import ShipmentCreateModal, { SearchableSelect } from "./shipment-create-modal";
 import ShipmentLabelModal, { type ShipmentLabelDetails } from "./shipment-label-modal";
@@ -221,6 +221,7 @@ type WorkspaceData = {
   stations: Station[];
   notices: Notice[];
   moduleRecords: ModuleRecord[];
+  inventoryStockLevels: InventoryStockLevel[];
   cashflowEntries: CashflowEntry[];
   manifests: DispatchManifest[];
   deliveries: DeliveryAssignment[];
@@ -432,6 +433,7 @@ export default function NenoApp({
   const [workspaceLoadError, setWorkspaceLoadError] = useState("");
   const [notices, setNotices] = useState<Notice[]>(() => initialWorkspaceData?.notices ?? []);
   const [moduleRecords, setModuleRecords] = useState<ModuleRecord[]>(() => initialWorkspaceData?.moduleRecords ?? []);
+  const [inventoryStockLevels, setInventoryStockLevels] = useState<InventoryStockLevel[]>(() => initialWorkspaceData?.inventoryStockLevels ?? []);
   const [cashflowEntries, setCashflowEntries] = useState<CashflowEntry[]>(() => initialWorkspaceData?.cashflowEntries ?? []);
   const [manifests, setManifests] = useState<DispatchManifest[]>(() => initialWorkspaceData?.manifests ?? []);
   const [deliveries, setDeliveries] = useState<DeliveryAssignment[]>(() => initialWorkspaceData?.deliveries ?? []);
@@ -484,12 +486,9 @@ export default function NenoApp({
   const [cashflowSortDirection, setCashflowSortDirection] = useState<"asc" | "desc">("desc");
   const [cashflowPage, setCashflowPage] = useState(1);
   const [cashflowPageSize, setCashflowPageSize] = useState(10);
-  const [arrivalSearch, setArrivalSearch] = useState("");
-  const [arrivalStation, setArrivalStation] = useState("All stations");
-  const [arrivalSortKey, setArrivalSortKey] = useState<"id" | "recipient" | "station" | "date">("date");
-  const [arrivalSortDirection, setArrivalSortDirection] = useState<"asc" | "desc">("desc");
-  const [arrivalPage, setArrivalPage] = useState(1);
-  const [arrivalPageSize, setArrivalPageSize] = useState(10);
+  const [stationSearch, setStationSearch] = useState("");
+  const [stationStatusFilter, setStationStatusFilter] = useState("all");
+  const [selectedStationName, setSelectedStationName] = useState("");
   const [modal, setModal] = useState<"shipment" | "station" | "cashflow" | null>(null);
   const [isShipmentSubmitting, setIsShipmentSubmitting] = useState(false);
   const [shipmentLabel, setShipmentLabel] = useState<ShipmentLabelDetails | null>(null);
@@ -518,6 +517,7 @@ export default function NenoApp({
     setVehicles(data.vehicles);
     setNotices(data.notices);
     setModuleRecords(data.moduleRecords);
+    setInventoryStockLevels(data.inventoryStockLevels ?? []);
     setCashflowEntries(data.cashflowEntries);
     setManifests(data.manifests);
     setDeliveries(data.deliveries);
@@ -797,14 +797,6 @@ export default function NenoApp({
   const shipmentPageCount = Math.max(1, Math.ceil(sortedShipments.length / shipmentPageSize));
   const visibleShipmentPage = Math.min(shipmentPage, shipmentPageCount);
   const shipmentPageRows = sortedShipments.slice((visibleShipmentPage - 1) * shipmentPageSize, visibleShipmentPage * shipmentPageSize);
-  const filteredArrivals = useMemo(() => shipments.filter((shipment) => {
-    const matchesSearch = `${shipment.id} ${shipment.recipient} ${shipment.station} ${shipment.date}`.toLowerCase().includes(arrivalSearch.trim().toLowerCase());
-    const matchesStation = arrivalStation === "All stations" || shipment.station === arrivalStation;
-    return isAwaitingCollection(shipment.status) && matchesSearch && matchesStation;
-  }).sort((a, b) => a[arrivalSortKey].localeCompare(b[arrivalSortKey], undefined, { numeric: true, sensitivity: "base" }) * (arrivalSortDirection === "asc" ? 1 : -1)), [shipments, arrivalSearch, arrivalStation, arrivalSortKey, arrivalSortDirection]);
-  const arrivalPageCount = Math.max(1, Math.ceil(filteredArrivals.length / arrivalPageSize));
-  const visibleArrivalPage = Math.min(arrivalPage, arrivalPageCount);
-  const arrivalPageRows = filteredArrivals.slice((visibleArrivalPage - 1) * arrivalPageSize, visibleArrivalPage * arrivalPageSize);
   const filteredCashflowEntries = useMemo(() => cashflowEntries.filter((entry) => {
     const text = `${entry.date} ${entry.type} ${entry.category} ${entry.station} ${entry.reference} ${entry.description}`.toLowerCase();
     return (cashflowTypeFilter === "All types" || entry.type === cashflowTypeFilter)
@@ -849,24 +841,32 @@ export default function NenoApp({
       recentUpdates: shipments.flatMap((shipment) => shipment.events[0] ? [{ shipment, event: shipment.events[0] }] : []).slice(0, 3),
     };
   }, [shipments]);
-  const stationMetrics = useMemo(() => stations.map((station) => {
-    const stationShipments = shipments.filter((shipment) => shipment.station === station.name);
-    const activeParcels = stationShipments.filter((shipment) => !["Delivered", "Cancelled", "Returned"].includes(shipment.status)).length;
-    const occupancy = station.capacity > 0 ? Math.min(100, Math.round(activeParcels / station.capacity * 100)) : 0;
-    return {
-      station,
-      activeParcels,
-      occupancy,
-      awaitingCollection: stationShipments.filter((shipment) => isAwaitingCollection(shipment.status)).length,
-      collectedToday: stationShipments.filter((shipment) => shipment.status === "Delivered" && shipment.events[0]?.time.startsWith("Today")).length,
-    };
-  }), [shipments, stations]);
-  const pickupCount = shipmentMetrics.awaitingCollection;
-  const totalStationCapacity = stations.reduce((sum, station) => sum + station.capacity, 0);
-  const networkOccupancy = totalStationCapacity > 0
-    ? Math.round(stationMetrics.reduce((sum, station) => sum + station.activeParcels, 0) / totalStationCapacity * 100)
-    : 0;
   const isStationAgent = user.tenantRole === "station_agent";
+  const stationMetrics = useMemo(() => stations
+    .filter((station) => !isStationAgent || station.name === currentStation?.name)
+    .map((station) => {
+      const stationShipments = shipments.filter((shipment) => shipment.station === station.name);
+      const activeParcels = stationShipments.filter((shipment) => !["Delivered", "Cancelled", "Returned"].includes(shipment.status)).length;
+      const occupancy = station.capacity > 0 ? Math.min(100, Math.round(activeParcels / station.capacity * 100)) : 0;
+      return {
+        station,
+        activeParcels,
+        occupancy,
+      };
+    }), [currentStation?.name, isStationAgent, shipments, stations]);
+  const filteredStationMetrics = useMemo(() => stationMetrics.filter(({ station }) => {
+    const query = stationSearch.trim().toLowerCase();
+    const matchesSearch = `${station.name} ${station.location} ${station.code ?? ""} ${station.manager}`
+      .toLowerCase()
+      .includes(query);
+    return matchesSearch
+      && (stationStatusFilter === "all" || station.status === stationStatusFilter);
+  }), [stationMetrics, stationSearch, stationStatusFilter]);
+  const pickupCount = shipmentMetrics.awaitingCollection;
+  const accessibleStationCapacity = stationMetrics.reduce((sum, metric) => sum + metric.station.capacity, 0);
+  const networkOccupancy = accessibleStationCapacity > 0
+    ? Math.round(stationMetrics.reduce((sum, station) => sum + station.activeParcels, 0) / accessibleStationCapacity * 1000) / 10
+    : 0;
   const canWriteOperations = isSuperAdmin || (defaultRoleWritePermissions[activeRole] ?? []).includes("courier-operations");
   const canWriteStations = isSuperAdmin || (!isStationAgent && (defaultRoleWritePermissions[activeRole] ?? []).includes("station-management"));
   const canCreateShipment = canWriteOperations
@@ -881,6 +881,7 @@ export default function NenoApp({
     router.push(`/${user.tenantPublicId}${entry ? `/${entry.key}` : routeForPage(page)}`);
     setActivePage(page);
     setActiveModuleKey(entry?.key ?? moduleByTitle.get(page)?.key ?? "");
+    if (page !== "Station Overview") setSelectedStationName("");
     if (entry) setExpandedGroup(entry.groupKey);
     setMobileNavOpen(false);
     setSelectedShipment(null);
@@ -1638,74 +1639,204 @@ export default function NenoApp({
   }
 
   function renderStations() {
-    const activeStationCount = stations.filter((station) => station.status !== "Closed").length;
-    function arrivalSortHeading(label: string, key: typeof arrivalSortKey) {
-      return <button className="sort-heading" onClick={() => {
-        if (arrivalSortKey === key) setArrivalSortDirection((value) => value === "asc" ? "desc" : "asc");
-        else {
-          setArrivalSortKey(key);
-          setArrivalSortDirection("asc");
-        }
-        setArrivalPage(1);
-      }}>{label}<ArrowUpDown size={12} /></button>;
+    const activeStationCount = stationMetrics.filter((metric) => metric.station.status !== "Closed").length;
+    const activeParcelCount = stationMetrics.reduce((total, metric) => total + metric.activeParcels, 0);
+    const focusedStationName = selectedStationName || (isStationAgent ? currentStation?.name ?? "" : "");
+    const focusedStation = stations.find((station) => station.name === focusedStationName);
+    const focusedMetric = stationMetrics.find((metric) => metric.station.name === focusedStation?.name);
+
+    function openStationDashboard(station: Station) {
+      setSelectedStationName(station.name);
+      navigate("Station Overview", "station-management");
+    }
+
+    function stationStatusSelect(station: Station) {
+      return (
+        <SearchableSelect
+          className={`station-status-select ${station.status.toLowerCase()}`}
+          disabled={!canWriteStations}
+          hideLabel
+          label={`Set ${station.name} status`}
+          name={`station-status-${station.id ?? station.name}`}
+          value={station.status}
+          onChange={(value) => updateStationStatus(station, value as Station["status"])}
+          options={["Open", "Busy", "Closed"].map((status) => ({ value: status, label: status }))}
+        />
+      );
+    }
+
+    if (activePage === "Station Overview" && focusedStation && focusedMetric) {
+      return (
+        <>
+          <div className="welcome-row page-title-row">
+            <div>
+              <p className="eyebrow">Station Management / Dashboard</p>
+              <h1>{focusedStation.name}</h1>
+              <p className="page-intro">{focusedStation.location} · {focusedStation.code || "Station dashboard"}</p>
+            </div>
+            <div className="toolbar-actions">
+              <button className="button button-outline" onClick={() => navigate("All Stations", "station-management")}>
+                <ChevronLeft size={15} /> All stations
+              </button>
+              {stationStatusSelect(focusedStation)}
+            </div>
+          </div>
+          <section className="metrics-grid">
+            <StatCard icon={Package} tag="Operations" label="Active parcels" value={focusedMetric.activeParcels} unit="parcels" caption="Linked, non-terminal shipments" href="#station-details" />
+            <StatCard icon={Activity} tone="orange" tag="Capacity" label="Occupancy" value={`${focusedMetric.occupancy}%`} caption={`${focusedMetric.activeParcels} of ${focusedStation.capacity} parcel spaces`} href="#station-details" />
+            <StatCard icon={Warehouse} tone="purple" tag="Station" label="Capacity" value={focusedStation.capacity} unit="parcels" caption="Configured station capacity" href="#station-details" />
+            <StatCard icon={Check} tone="green" tag="Status" label="Station status" value={focusedStation.status} caption={focusedStation.operatingHours || "Operating hours not configured"} href="#station-details" />
+          </section>
+          <section className="panel station-dashboard-details" id="station-details">
+            <div className="panel-heading">
+              <div>
+                <h2>Station details</h2>
+                <p>Operational and contact information for this location.</p>
+              </div>
+            </div>
+            <div className="station-dashboard-detail-grid">
+              <div><span>Station manager</span><strong>{focusedStation.manager || "Not assigned"}</strong></div>
+              <div><span>Location</span><strong>{focusedStation.location}</strong></div>
+              <div><span>County</span><strong>{focusedStation.county || "Not configured"}</strong></div>
+              <div><span>Phone</span><strong>{focusedStation.phone || "Not configured"}</strong></div>
+              <div><span>Email</span><strong>{focusedStation.email || "Not configured"}</strong></div>
+              <div><span>M-Pesa till</span><strong>{focusedStation.mpesaTill || "Not configured"}</strong></div>
+            </div>
+          </section>
+        </>
+      );
     }
 
     return (
       <>
-        <div className="welcome-row page-title-row"><div><p className="eyebrow">Operations / Network</p><h1>Pickup stations</h1><p className="page-intro">Manage parcel arrivals and collections across your network.</p></div>{canWriteStations && <button className="button button-primary" onClick={() => setModal("station")}><Plus size={17} /> Add station</button>}</div>
+        <div className="welcome-row page-title-row">
+          <div>
+            <p className="eyebrow">Station Management / Network</p>
+            <h1>All stations</h1>
+            <p className="page-intro">Review station capacity, status and operational activity across the network.</p>
+          </div>
+          {canWriteStations && <button className="button button-primary" onClick={() => setModal("station")}><Plus size={17} /> Add station</button>}
+        </div>
         <section className="metrics-grid">
           <StatCard icon={Warehouse} tag="Network" label="Active stations" value={activeStationCount} caption="Not marked closed" href="#station-list" />
-          <StatCard icon={Package} tone="purple" tag="Current status" label="Awaiting collection" value={shipmentMetrics.awaitingCollection} unit={shipmentMetrics.awaitingCollection === 1 ? "shipment" : "shipments"} caption="Linked shipment records" href="#station-arrivals" />
-          <StatCard icon={Check} tone="green" tag="Today" label="Collected today" value={shipmentMetrics.collectedToday} unit={shipmentMetrics.collectedToday === 1 ? "shipment" : "shipments"} caption="Marked delivered today" href="#station-arrivals" />
+          <StatCard icon={Building2} tone="blue" tag="Network" label="Total stations" value={stationMetrics.length} caption="Configured locations" href="#station-list" />
+          <StatCard icon={Package} tone="purple" tag="Operations" label="Active parcels" value={activeParcelCount} unit="parcels" caption="Linked, non-terminal shipments" href="#station-list" />
           <StatCard icon={Activity} tone="orange" tag="Network capacity" label="Station occupancy" value={`${networkOccupancy}%`} caption="Based on linked active parcels" href="#station-list" />
         </section>
-        <section className="station-cards" id="station-list">{stationMetrics.map(({ station, activeParcels, occupancy, awaitingCollection, collectedToday }) => {
-          return (
-            <article className="panel station-card" key={station.name}>
-              <div className="station-card-top"><span className="large-station-icon"><Warehouse size={20} /></span><button className="icon-button" aria-label={`More options for ${station.name}`} onClick={() => setToast(`${station.name} · ${station.manager}`)}><MoreHorizontal size={19} /></button></div>
-              <div className="station-card-title">
-                <div><h2>{station.name}</h2><p><MapPin size={13} />{station.location}</p></div>
-                <SearchableSelect
-                  className={`station-status-select ${station.status.toLowerCase()}`}
-                  disabled={!canWriteStations}
-                  hideLabel
-                  label={`Set ${station.name} status`}
-                  name={`station-status-${station.id ?? station.name}`}
-                  value={station.status}
-                  onChange={(value) => updateStationStatus(station, value as Station["status"])}
-                  options={["Open", "Busy", "Closed"].map((status) => ({ value: status, label: status }))}
-                />
-              </div>
-              <div className="station-manager"><span className="avatar avatar-small">{initialFor(station.manager)}</span><span>Managed by <strong>{station.manager}</strong></span></div>
-              <div className="station-capacity"><div><span>Active linked parcels</span><strong>{activeParcels} <small>/ {station.capacity}</small></strong></div><div className="load-track"><i style={{ width: `${occupancy}%` }} /></div></div>
-              <div className="station-card-stats"><div><span>Awaiting pickup</span><strong>{awaitingCollection}</strong></div><div><span>Collected today</span><strong>{collectedToday}</strong></div></div>
-              <div className="station-card-footer"><span className="station-open"><i />{station.status === "Closed" ? "Currently closed" : station.operatingHours || "Hours not configured"}</span><button className="text-button" onClick={() => { setSearch(station.name); setStatusFilter("At pickup station"); setShipmentPage(1); navigate("Shipments"); }}>View parcels <ArrowRight size={13} /></button></div>
-              {(station.code || station.county || station.phone || station.email || station.mpesaTill) && <div className="station-extra-details">{station.code && <span>Code <strong>{station.code}</strong></span>}{station.county && <span>County <strong>{station.county}</strong></span>}{station.phone && <span>Phone <strong>{station.phone}</strong></span>}{station.email && <span>Email <strong>{station.email}</strong></span>}{station.mpesaTill && <span>M-Pesa Till <strong>{station.mpesaTill}</strong></span>}</div>}
-            </article>
-          );
-        })}</section>
-        <section className="panel recent-panel station-arrivals" id="station-arrivals">
-          <div className="panel-heading"><div><h2>Ready for collection</h2><p>Update a parcel when the recipient picks it up.</p></div><button className="button button-outline button-small" onClick={() => { setStatusFilter("At pickup station"); setShipmentPage(1); navigate("Shipments"); }}>View all parcels <ArrowRight size={14} /></button></div>
-          <div className="table-note">{filteredArrivals.length} parcel(s) ready for collection</div>
-          <DataTable ariaLabel="Parcels ready for collection" toolbar={<div className="table-toolbar">
-            <label className="search-field module-search"><Search size={15} /><input aria-label="Search ready-for-collection parcels" placeholder="Search waybill, recipient or station..." value={arrivalSearch} onChange={(event) => { setArrivalSearch(event.target.value); setArrivalPage(1); }} /></label>
-            <div className="toolbar-actions">
-              <SearchableSelect className="filter-select" hideLabel label="Filter arrivals by station" name="arrival-station-filter" onChange={(value) => { setArrivalStation(value); setArrivalPage(1); }} options={[{ value: "All stations", label: "All stations" }, ...stations.map((station) => ({ value: station.name, label: station.name }))]} value={arrivalStation} />
-              <SearchableSelect className="page-size-select" hideLabel label="Arrival rows per page" name="arrival-page-size" onChange={(value) => { setArrivalPageSize(Number(value)); setArrivalPage(1); }} options={[10, 25, 50].map((size) => ({ value: String(size), label: String(size) }))} value={String(arrivalPageSize)} />
-            </div>
-          </div>} tableClassName="shipment-table">
-              <thead><tr><th>#</th><th>{arrivalSortHeading("Waybill", "id")}</th><th>{arrivalSortHeading("Recipient", "recipient")}</th><th>{arrivalSortHeading("Pickup station", "station")}</th><th>{arrivalSortHeading("Arrived", "date")}</th><th>Status</th><th>Action</th></tr></thead>
+        {stationMetrics.length > 4 ? (
+          <section className="panel full-table-panel" id="station-list">
+            <DataTable
+              ariaLabel="All stations"
+              tableClassName="shipment-table station-network-table"
+              toolbar={
+                <div className="table-toolbar">
+                  <label className="search-field module-search">
+                    <Search size={15} />
+                    <input
+                      aria-label="Search stations"
+                      placeholder="Search station, location, code or manager..."
+                      value={stationSearch}
+                      onChange={(event) => setStationSearch(event.target.value)}
+                    />
+                  </label>
+                  <div className="toolbar-actions">
+                    <SearchableSelect
+                      className="filter-select"
+                      hideLabel
+                      label="Filter stations by status"
+                      name="station-network-status-filter"
+                      value={stationStatusFilter}
+                      onChange={setStationStatusFilter}
+                      options={[
+                        { value: "all", label: "All statuses" },
+                        ...(["Open", "Busy", "Closed"] as const).map((status) => ({ value: status, label: status })),
+                      ]}
+                    />
+                  </div>
+                </div>
+              }
+            >
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Station</th>
+                  <th>Location</th>
+                  <th>Manager</th>
+                  <th>Status</th>
+                  <th>Active parcels / capacity</th>
+                  <th>Occupancy</th>
+                  <th>Dashboard</th>
+                </tr>
+              </thead>
               <tbody>
-                {arrivalPageRows.map((shipment, index) => <tr key={shipment.id}><td>{(visibleArrivalPage - 1) * arrivalPageSize + index + 1}</td><td><button className="waybill-link" onClick={() => setSelectedShipment(shipment)}>{shipment.id}</button></td><td className="strong-cell">{shipment.recipient}</td><td>{shipment.station}</td><td className="muted-cell">{shipment.date}</td><td><StatusBadge status={shipment.status} /></td><td><button disabled={!canWriteStations} className="button button-outline button-small collect-button" onClick={() => updateShipmentStatus(shipment.id, "Delivered")}><Check size={14} /> Mark collected</button></td></tr>)}
-                {!arrivalPageRows.length && <tr><td className="empty-row" colSpan={7}><TableEmptyState
-                  icon={Package}
-                  title="No parcels match these filters"
-                  description="Try adjusting the station, status, or search filters."
-                /></td></tr>}
+                {filteredStationMetrics.map(({ station, activeParcels, occupancy }, index) => (
+                  <tr key={station.id ?? station.name}>
+                    <td>{index + 1}</td>
+                    <td>
+                      <strong>{station.name}</strong>
+                      {station.code && <span className="cell-caption">{station.code}</span>}
+                    </td>
+                    <td>{station.location}</td>
+                    <td>{station.manager || "—"}</td>
+                    <td>{stationStatusSelect(station)}</td>
+                    <td>{activeParcels} / {station.capacity}</td>
+                    <td>{occupancy}%</td>
+                    <td>
+                      <button className="button button-outline button-small" onClick={() => openStationDashboard(station)}>
+                        Open dashboard <ArrowRight size={13} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {filteredStationMetrics.length === 0 && (
+                  <tr>
+                    <td className="empty-row" colSpan={8}>
+                      <TableEmptyState
+                        icon={Warehouse}
+                        title={stationMetrics.length ? "No station matches these filters" : "No stations configured"}
+                        description={stationMetrics.length ? "Try another search or status." : "Stations will appear here when they are configured."}
+                      />
+                    </td>
+                  </tr>
+                )}
               </tbody>
-          </DataTable>
-          <div className="table-pagination"><span>Showing <strong>{filteredArrivals.length ? (visibleArrivalPage - 1) * arrivalPageSize + 1 : 0}–{Math.min(visibleArrivalPage * arrivalPageSize, filteredArrivals.length)}</strong> of <strong>{filteredArrivals.length}</strong> parcels</span><div><button className="pagination-button" disabled={visibleArrivalPage === 1} onClick={() => setArrivalPage(visibleArrivalPage - 1)}><ChevronLeft size={14} /> Previous</button><span className="page-count">{visibleArrivalPage} / {arrivalPageCount}</span><button className="pagination-button" disabled={visibleArrivalPage === arrivalPageCount} onClick={() => setArrivalPage(visibleArrivalPage + 1)}>Next <ChevronRight size={14} /></button></div></div>
-        </section>
+            </DataTable>
+          </section>
+        ) : filteredStationMetrics.length ? (
+          <section className="station-cards" id="station-list">
+            {filteredStationMetrics.map(({ station, activeParcels, occupancy }) => (
+              <article className="panel station-card" key={station.id ?? station.name}>
+                <div className="station-card-top">
+                  <span className="large-station-icon"><Warehouse size={20} /></span>
+                  {stationStatusSelect(station)}
+                </div>
+                <div className="station-card-title">
+                  <div><h2>{station.name}</h2><p><MapPin size={13} />{station.location}</p></div>
+                </div>
+                <div className="station-manager">
+                  <span className="avatar avatar-small">{initialFor(station.manager)}</span>
+                  <span>Managed by <strong>{station.manager || "Not assigned"}</strong></span>
+                </div>
+                <div className="station-capacity">
+                  <div><span>Active linked parcels</span><strong>{activeParcels} <small>/ {station.capacity}</small></strong></div>
+                  <div className="load-track"><i style={{ width: `${occupancy}%` }} /></div>
+                </div>
+                <div className="station-card-footer">
+                  <span className="station-open"><i />{station.status === "Closed" ? "Currently closed" : station.operatingHours || "Hours not configured"}</span>
+                  <button className="text-button" onClick={() => openStationDashboard(station)}>Open dashboard <ArrowRight size={13} /></button>
+                </div>
+              </article>
+            ))}
+          </section>
+        ) : (
+          <section className="panel station-empty-state" id="station-list">
+            <TableEmptyState
+              icon={Warehouse}
+              title={stations.length ? "No station matches these filters" : "No stations configured"}
+              description={stations.length ? "Try another search or status." : "Stations will appear here when they are configured."}
+            />
+          </section>
+        )}
       </>
     );
   }
@@ -1928,6 +2059,18 @@ export default function NenoApp({
   }
 
   function renderPage() {
+    const requestedModule = activeModuleKey ? moduleByKey.get(activeModuleKey) : moduleByTitle.get(activePage);
+    if (requestedModule?.groupKey === "driver-workspace" && user.tenantRole !== "driver") {
+      return (
+        <section className="panel permission-denied">
+          <ShieldCheck size={24} />
+          <h1>Driver account required</h1>
+          <p>Driver Workspace is available only to driver accounts.</p>
+          <button className="button button-outline" onClick={() => navigate("Command Centre", "workspace")}>Return to workspace</button>
+        </section>
+      );
+    }
+
     if (selectedShipment) {
       const shipment = shipments.find((item) => item.id === selectedShipment.id) ?? selectedShipment;
       return (
@@ -2009,6 +2152,7 @@ export default function NenoApp({
         key={entry.key}
         module={entry}
         records={moduleRecords}
+        inventoryStockLevels={inventoryStockLevels}
         cashflowEntries={cashflowEntries}
         stations={stations}
         shipments={shipments}
@@ -2043,7 +2187,11 @@ export default function NenoApp({
     integrations: Zap,
     administration: ShieldCheck,
   };
-  const visibleNavGroups = moduleGroups.filter((group) => !group.standalone && (isSuperAdmin || (defaultRolePermissions[activeRole] ?? []).includes(group.key)));
+  const visibleNavGroups = moduleGroups.filter((group) => (
+    !group.standalone
+    && (group.key !== "driver-workspace" || user.tenantRole === "driver")
+    && (isSuperAdmin || (defaultRolePermissions[activeRole] ?? []).includes(group.key))
+  ));
   const workspaceCrumb = { label: "Home", onClick: () => navigate("Command Centre", "workspace") };
   const currentPageCrumb = {
     label: navigationItemLabels[activePage] ?? activePage,

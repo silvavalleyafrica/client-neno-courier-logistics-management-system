@@ -124,12 +124,13 @@ export function SearchableSelect({
       const margin = 10;
       const viewportWidth = document.documentElement.clientWidth;
       const viewportHeight = window.innerHeight;
+      const maxWidth = Math.max(0, viewportWidth - margin * 2);
       const spaceBelow = viewportHeight - rect.bottom - margin;
       const spaceAbove = rect.top - margin;
       const openAbove = spaceBelow < 290 && spaceAbove > spaceBelow;
       const availableSpace = Math.max(0, openAbove ? spaceAbove : spaceBelow);
       const maxHeight = Math.max(0, Math.min(300, availableSpace - 8));
-      const width = Math.max(0, Math.min(Math.max(rect.width, 250), viewportWidth - margin * 2));
+      const width = Math.min(maxWidth, Math.max(rect.width, 250));
       const top = openAbove
         ? Math.max(margin, rect.top - maxHeight - 7)
         : Math.min(rect.bottom + 7, viewportHeight - maxHeight - margin);

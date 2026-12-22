@@ -4,7 +4,7 @@ import {
   type KenyaStation,
 } from "../data/kenya";
 import { moduleByTitle } from "../data/module-catalog";
-import type { ModuleRecord } from "../data/module-records";
+import type { InventoryStockLevel, ModuleRecord } from "../data/module-records";
 import type {
   DeliveryAssignment,
   DispatchManifest,
@@ -22,6 +22,11 @@ function dateTime(value: Date | string | null) {
 
 function dateOnly(value: Date | string | null) {
   return value ? new Date(value).toISOString().slice(0, 10) : "";
+}
+
+function cleanShipmentEventDetail(detail: string, status: string) {
+  const cleaned = detail.replace(/:\s*(?:null|undefined)\s*$/i, "").trim();
+  return cleaned || `Shipment status updated to ${status.toLowerCase()}.`;
 }
 
 export async function loadTenantWorkspace(
@@ -43,6 +48,7 @@ export async function loadTenantWorkspace(
     financeResult,
     notificationsResult,
     recordsResult,
+    inventoryStockResult,
     vehiclesResult,
   ] = await Promise.all([
     database.query(
@@ -266,6 +272,38 @@ export async function loadTenantWorkspace(
     ),
     database.query(
       `SELECT
+         product.id AS product_id,
+         product.name AS product_name,
+         product.reference AS product_reference,
+         COALESCE(product.fields->>'unit', '') AS unit,
+         warehouse.id AS warehouse_id,
+         warehouse.name AS warehouse_name,
+         COALESCE(station.name, '') AS station_name,
+         COALESCE(balance.quantity, 0) AS quantity,
+         CASE
+           WHEN COALESCE(product.fields->>'reorderLevel', product.fields->>'quantity', '') ~ '^[0-9]+([.][0-9]{1,3})?$'
+           THEN COALESCE(product.fields->>'reorderLevel', product.fields->>'quantity')::NUMERIC
+           ELSE 0
+         END AS reorder_level
+       FROM module_records product
+       CROSS JOIN module_records warehouse
+       LEFT JOIN inventory_stock_balances balance
+         ON balance.product_id = product.id AND balance.warehouse_id = warehouse.id
+       LEFT JOIN stations station
+         ON station.id::TEXT = warehouse.fields->>'location'
+         OR station.name = warehouse.fields->>'location'
+       WHERE product.module_key = $1
+         AND LOWER(product.status) = 'active'
+         AND warehouse.module_key = $2
+         AND LOWER(warehouse.status) NOT IN ('closed', 'inactive')
+       ORDER BY product.name, warehouse.name`,
+      [
+        moduleByTitle.get("Products & Items")?.key ?? "",
+        moduleByTitle.get("Warehouses")?.key ?? "",
+      ],
+    ),
+    database.query(
+      `SELECT
          vehicle.registration,
          vehicle.route_group,
          vehicle.status,
@@ -294,7 +332,7 @@ export async function loadTenantWorkspace(
     const events = eventsByShipment.get(row.shipment_id) ?? [];
     events.push({
       status: row.status,
-      detail: row.detail,
+      detail: cleanShipmentEventDetail(row.detail, row.status),
       location: row.location,
       actor: row.actor_name ?? undefined,
       time: dateTime(row.created_at),
@@ -424,6 +462,18 @@ export async function loadTenantWorkspace(
     updatedAt: dateTime(row.updated_at),
   }));
 
+  const inventoryStockLevels: InventoryStockLevel[] = inventoryStockResult.rows.map((row) => ({
+    productId: row.product_id,
+    productName: row.product_name,
+    productReference: row.product_reference,
+    unit: row.unit,
+    warehouseId: row.warehouse_id,
+    warehouseName: row.warehouse_name,
+    stationName: row.station_name,
+    quantity: Number(row.quantity),
+    reorderLevel: Number(row.reorder_level),
+  }));
+
   const vehiclesModuleKey = moduleByTitle.get("Vehicles")?.key;
   if (vehiclesModuleKey) {
     for (const vehicle of vehiclesResult.rows) {
@@ -467,6 +517,7 @@ export async function loadTenantWorkspace(
       : shipments,
     notices: driverScoped ? [] : notices,
     moduleRecords: driverScoped ? [] : moduleRecords,
+    inventoryStockLevels: driverScoped ? [] : inventoryStockLevels,
     cashflowEntries: driverScoped ? [] : cashflowEntries,
     manifests,
     deliveries: driverScoped ? [] : deliveries,

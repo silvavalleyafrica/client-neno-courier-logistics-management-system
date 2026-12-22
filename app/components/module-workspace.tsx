@@ -17,7 +17,6 @@ import {
   Search,
   ShieldCheck,
   Users,
-  X,
 } from "lucide-react";
 import { getCountries, parsePhoneNumberFromString } from "libphonenumber-js";
 import { FormEvent, useMemo, useRef, useState } from "react";
@@ -28,10 +27,11 @@ import ModalShell from "./modal-shell";
 import {
   getModuleStatuses,
   getRecordFields,
+  type InventoryStockLevel,
   type ModuleFormField,
   type ModuleRecord,
 } from "../data/module-records";
-import { DispatchManifest, Shipment } from "../data/operations";
+import { DispatchManifest, shipmentStatuses, Shipment } from "../data/operations";
 import { formatKenyanCurrency, formatKenyanDateTime } from "../data/kenya";
 import DataTable, { TableEmptyState } from "./data-table";
 import StatCard from "./stat-card";
@@ -39,6 +39,7 @@ import StatCard from "./stat-card";
 type Props = {
   module: ModuleEntry;
   records: ModuleRecord[];
+  inventoryStockLevels: InventoryStockLevel[];
   cashflowEntries: CashflowEntry[];
   stations: KenyaStation[];
   shipments: Shipment[];
@@ -58,9 +59,15 @@ type Props = {
   onTrack: (waybill: string) => void;
 };
 
+const internalRecordFieldKeys = new Set(["previousAssetStatus"]);
+
 function toCsv(records: ModuleRecord[]) {
   const fieldKeys = Array.from(
-    new Set(records.flatMap((record) => Object.keys(record.fields))),
+    new Set(
+      records.flatMap((record) =>
+        Object.keys(record.fields).filter((key) => !internalRecordFieldKeys.has(key)),
+      ),
+    ),
   );
   const rows = [
     [
@@ -89,6 +96,394 @@ function toCsv(records: ModuleRecord[]) {
       row.map((field) => `"${field.replaceAll('"', '""')}"`).join(","),
     )
     .join("\r\n");
+}
+
+function StationPerformanceSummary({
+  module,
+  stations,
+  shipments,
+  employees,
+  onNotify,
+}: {
+  module: ModuleEntry;
+  stations: KenyaStation[];
+  shipments: Shipment[];
+  employees: ModuleRecord[];
+  onNotify: (message: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [stationStatusFilter, setStationStatusFilter] = useState("all");
+  const stationMetrics = stations.map((station) => {
+    const stationShipments = shipments.filter((shipment) => shipment.station === station.name);
+    const activeParcels = stationShipments.filter(
+      (shipment) => !["Delivered", "Cancelled", "Returned"].includes(shipment.status),
+    ).length;
+    const assignedStaff = employees.filter(
+      (employee) =>
+        employee.status.toLowerCase() === "active"
+        && (employee.fields.location || employee.location).trim() === station.name,
+    ).length;
+
+    return {
+      station,
+      activeParcels,
+      assignedStaff,
+      awaitingCollection: stationShipments.filter(
+        (shipment) => shipment.status === "At pickup station" || shipment.status === "Awaiting collection",
+      ).length,
+      collectedToday: stationShipments.filter(
+        (shipment) =>
+          shipment.status === "Delivered" && shipment.events[0]?.time.startsWith("Today"),
+      ).length,
+      occupancy: station.capacity > 0
+        ? Math.min(100, Math.round((activeParcels / station.capacity) * 100))
+        : 0,
+    };
+  });
+  const activeStationCount = stations.filter((station) => station.status !== "Closed").length;
+  const totalActiveParcels = stationMetrics.reduce((total, metric) => total + metric.activeParcels, 0);
+  const totalAwaitingCollection = stationMetrics.reduce(
+    (total, metric) => total + metric.awaitingCollection,
+    0,
+  );
+  const totalCapacity = stations.reduce((total, station) => total + station.capacity, 0);
+  const networkOccupancy = totalCapacity > 0
+    ? Math.round((totalActiveParcels / totalCapacity) * 1000) / 10
+    : 0;
+  const filteredStationMetrics = stationMetrics.filter(({ station }) => {
+    const searchText = `${station.name} ${station.location} ${station.code ?? ""}`.toLowerCase();
+    return searchText.includes(query.trim().toLowerCase())
+      && (stationStatusFilter === "all" || station.status === stationStatusFilter);
+  });
+
+  function exportRows() {
+    const rows = [
+      ["Station", "Location", "Status", "Active parcels", "Awaiting collection", "Collected today", "Assigned staff", "Capacity", "Occupancy"],
+      ...filteredStationMetrics.map(({ station, activeParcels, awaitingCollection, collectedToday, assignedStaff, occupancy }) => [
+        station.name,
+        station.location,
+        station.status,
+        String(activeParcels),
+        String(awaitingCollection),
+        String(collectedToday),
+        String(assignedStaff),
+        String(station.capacity),
+        `${occupancy}%`,
+      ]),
+    ];
+    const csv = rows
+      .map((row) => row.map((value) => `"${value.replaceAll('"', '""')}"`).join(","))
+      .join("\r\n");
+    const href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = href;
+    link.download = `${module.key}-station-report.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+    onNotify("Station report CSV downloaded.");
+  }
+
+  return (
+    <>
+      <div className="welcome-row page-title-row module-title-row">
+        <div>
+          <p className="eyebrow">{module.groupTitle} / {module.title}</p>
+          <h1>{module.title}</h1>
+          <p className="page-intro">{descriptionFor(module)}</p>
+        </div>
+        <div className="toolbar-actions">
+          <button className="button button-outline" onClick={() => window.print()}>
+            <FileText size={15} /> Print
+          </button>
+          <button className="button button-outline" onClick={exportRows}>
+            <Download size={15} /> Export CSV
+          </button>
+        </div>
+      </div>
+      <section className="metrics-grid">
+        <StatCard icon={Building2} tone="blue" tag="Network" label="Active stations" value={activeStationCount} unit="stations" caption="Not marked closed" href="#station-performance-table" />
+        <StatCard icon={Package} tone="purple" tag="Current" label="Active parcels" value={totalActiveParcels} unit="parcels" caption="Linked to station locations" href="#station-performance-table" />
+        <StatCard icon={Clock3} tone="orange" tag="Pickup" label="Awaiting collection" value={totalAwaitingCollection} unit="parcels" caption="At pickup stations" href="#station-performance-table" />
+        <StatCard icon={MapPin} tone="green" tag="Capacity" label="Network occupancy" value={`${networkOccupancy}%`} caption="Active parcels against total capacity" href="#station-performance-table" />
+      </section>
+      <section className="panel full-table-panel" id="station-performance-table">
+        <div className="panel-heading">
+          <div>
+            <h2>{module.title === "Station Reports" ? "Station activity by location" : "Station performance"}</h2>
+            <p>Current parcel volume, pickup queue, staffing and capacity by station.</p>
+          </div>
+        </div>
+        <DataTable
+          ariaLabel="Station performance by location"
+          tableClassName="shipment-table module-record-table"
+          toolbar={
+            <div className="table-toolbar">
+              <div className="search-field module-search">
+                <Search size={16} />
+                <input
+                  aria-label="Search stations"
+                  placeholder="Search station, location or code..."
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </div>
+              <div className="toolbar-actions">
+                <select
+                  aria-label="Filter by station status"
+                  className="page-size-select"
+                  value={stationStatusFilter}
+                  onChange={(event) => setStationStatusFilter(event.target.value)}
+                >
+                  <option value="all">All statuses</option>
+                  <option value="Open">Open</option>
+                  <option value="Busy">Busy</option>
+                  <option value="Closed">Closed</option>
+                </select>
+              </div>
+            </div>
+          }
+        >
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Station</th>
+              <th>Status</th>
+              <th>Active parcels</th>
+              <th>Awaiting collection</th>
+              <th>Collected today</th>
+              <th>Assigned staff</th>
+              <th>Capacity</th>
+              <th>Occupancy</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filteredStationMetrics.map(({ station, activeParcels, awaitingCollection, collectedToday, assignedStaff, occupancy }, index) => (
+              <tr key={station.id ?? station.name}>
+                <td>{index + 1}</td>
+                <td><strong>{station.name}</strong><span className="cell-caption">{station.location}</span></td>
+                <td><StatusTag status={station.status} /></td>
+                <td>{activeParcels}</td>
+                <td>{awaitingCollection}</td>
+                <td>{collectedToday}</td>
+                <td>{assignedStaff}</td>
+                <td>{station.capacity}</td>
+                <td>{occupancy}%</td>
+              </tr>
+            ))}
+            {filteredStationMetrics.length === 0 && (
+              <tr>
+                <td className="empty-row" colSpan={9}>
+                  <TableEmptyState
+                    icon={Building2}
+                    title={stationMetrics.length === 0 ? "No stations configured" : "No stations match these filters"}
+                    description={stationMetrics.length === 0
+                      ? "Station performance will appear here after pickup stations are added."
+                      : "Try changing the search or station status filter."}
+                  />
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </DataTable>
+      </section>
+    </>
+  );
+}
+
+function ShipmentReportSummary({
+  module,
+  shipments,
+  stations,
+  onNotify,
+}: {
+  module: ModuleEntry;
+  shipments: Shipment[];
+  stations: KenyaStation[];
+  onNotify: (message: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [stationFilter, setStationFilter] = useState("all");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+  const filteredShipments = shipments.filter((shipment) => {
+    const searchText = [
+      shipment.id,
+      shipment.sender,
+      shipment.recipient,
+      shipment.from,
+      shipment.to,
+      shipment.station,
+      shipment.status,
+    ].join(" ").toLowerCase();
+    const shipmentDate = new Date(shipment.date);
+    const dateKey = Number.isNaN(shipmentDate.getTime())
+      ? ""
+      : shipmentDate.toISOString().slice(0, 10);
+    return searchText.includes(query.trim().toLowerCase())
+      && (statusFilter === "all" || shipment.status === statusFilter)
+      && (stationFilter === "all" || shipment.station === stationFilter)
+      && (!fromDate || dateKey >= fromDate)
+      && (!toDate || dateKey <= toDate);
+  });
+  const deliveredCount = filteredShipments.filter((shipment) => shipment.status === "Delivered").length;
+  const inTransitCount = filteredShipments.filter((shipment) =>
+    ["Dispatched", "In transit"].includes(shipment.status),
+  ).length;
+  const awaitingCollectionCount = filteredShipments.filter((shipment) =>
+    ["At pickup station", "Awaiting collection"].includes(shipment.status),
+  ).length;
+  const exceptionCount = filteredShipments.filter((shipment) =>
+    ["Delayed", "Delivery attempted", "Damaged", "Lost", "On hold"].includes(shipment.status),
+  ).length;
+
+  function exportRows() {
+    const rows = [
+      ["Waybill", "Sender", "Recipient", "Origin", "Destination", "Station", "Booking date", "Status", "Recorded charge (KES)"],
+      ...filteredShipments.map((shipment) => [
+        shipment.id,
+        shipment.sender,
+        shipment.recipient,
+        shipment.from,
+        shipment.to,
+        shipment.station,
+        shipment.date,
+        shipment.status,
+        String(shipment.amount),
+      ]),
+    ];
+    const csv = rows
+      .map((row) => row.map((value) => `"${value.replaceAll('"', '""')}"`).join(","))
+      .join("\r\n");
+    const href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = href;
+    link.download = `${module.key}-shipments.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+    onNotify("Shipment report CSV downloaded.");
+  }
+
+  return (
+    <>
+      <div className="welcome-row page-title-row module-title-row">
+        <div>
+          <p className="eyebrow">{module.groupTitle} / {module.title}</p>
+          <h1>{module.title}</h1>
+          <p className="page-intro">{descriptionFor(module)}</p>
+        </div>
+        <div className="toolbar-actions">
+          <button className="button button-outline" onClick={() => window.print()}>
+            <FileText size={15} /> Print
+          </button>
+          <button className="button button-outline" onClick={exportRows}>
+            <Download size={15} /> Export CSV
+          </button>
+        </div>
+      </div>
+      <section className="metrics-grid">
+        <StatCard icon={Package} tone="blue" tag="Filtered results" label="Shipments" value={filteredShipments.length} caption="Matching current report filters" href="#shipment-report-table" />
+        <StatCard icon={ShieldCheck} tone="green" tag="Delivery" label="Delivered" value={deliveredCount} unit="shipments" caption="Marked delivered" href="#shipment-report-table" />
+        <StatCard icon={MapPin} tone="purple" tag="Network" label="In transit" value={inTransitCount} unit="shipments" caption={`${awaitingCollectionCount} awaiting collection`} href="#shipment-report-table" />
+        <StatCard icon={Clock3} tone="orange" tag="Review" label="Exceptions" value={exceptionCount} unit="shipments" caption="Delayed, attempted, damaged, lost or on hold" href="#shipment-report-table" />
+      </section>
+      <section className="panel full-table-panel" id="shipment-report-table">
+        <div className="panel-heading">
+          <div>
+            <h2>Shipment activity</h2>
+            <p>Recorded shipment statuses and charges; charges are not proof of settlement.</p>
+          </div>
+        </div>
+        <DataTable
+          ariaLabel={`${module.title} shipment report`}
+          tableClassName="shipment-table module-record-table"
+          toolbar={
+            <div className="table-toolbar">
+              <div className="search-field module-search">
+                <Search size={16} />
+                <input
+                  aria-label="Search shipment report"
+                  placeholder="Search waybill, person, route or station..."
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </div>
+              <div className="toolbar-actions">
+                <select
+                  aria-label="Filter shipment report by status"
+                  className="page-size-select"
+                  value={statusFilter}
+                  onChange={(event) => setStatusFilter(event.target.value)}
+                >
+                  <option value="all">All statuses</option>
+                  {shipmentStatuses.map((status) => <option key={status} value={status}>{status}</option>)}
+                </select>
+                <select
+                  aria-label="Filter shipment report by station"
+                  className="page-size-select"
+                  value={stationFilter}
+                  onChange={(event) => setStationFilter(event.target.value)}
+                >
+                  <option value="all">All stations</option>
+                  {stations.map((station) => <option key={station.id ?? station.name} value={station.name}>{station.name}</option>)}
+                </select>
+                <label className="search-field module-search">
+                  <span>From</span>
+                  <input aria-label="Shipment report from date" type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} />
+                </label>
+                <label className="search-field module-search">
+                  <span>To</span>
+                  <input aria-label="Shipment report to date" type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} />
+                </label>
+              </div>
+            </div>
+          }
+        >
+          <thead>
+            <tr>
+              <th>Waybill</th>
+              <th>Sender → Recipient</th>
+              <th>Origin → Destination</th>
+              <th>Station</th>
+              <th>Booking date</th>
+              <th>Status</th>
+              <th>Recorded charge</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filteredShipments.map((shipment) => (
+              <tr key={shipment.id}>
+                <td><strong>{shipment.id}</strong></td>
+                <td>{shipment.sender} → {shipment.recipient}</td>
+                <td>{shipment.from} → {shipment.to}</td>
+                <td>{shipment.station}</td>
+                <td>{shipment.date}</td>
+                <td><StatusTag status={shipment.status} /></td>
+                <td>{formatKenyanCurrency(shipment.amount)}</td>
+              </tr>
+            ))}
+            {filteredShipments.length === 0 && (
+              <tr>
+                <td className="empty-row" colSpan={7}>
+                  <TableEmptyState
+                    icon={Package}
+                    title={shipments.length ? "No shipments match these filters" : "No shipment data"}
+                    description={shipments.length
+                      ? "Try changing the search, station, status or date range."
+                      : "Shipment activity will appear here when the workspace has shipment records."}
+                  />
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </DataTable>
+      </section>
+    </>
+  );
 }
 
 function StatusTag({ status }: { status: string }) {
@@ -791,6 +1186,7 @@ function getRecordFormCopy(module: ModuleEntry): RecordFormCopy {
 export default function ModuleWorkspace({
   module,
   records,
+  inventoryStockLevels,
   cashflowEntries,
   stations,
   shipments,
@@ -830,6 +1226,10 @@ export default function ModuleWorkspace({
 
   const moduleRecords = records.filter(
     (record) => record.moduleKey === module.key,
+  );
+  const recordNamesById = useMemo(
+    () => new Map(records.map((record) => [record.id, record.name])),
+    [records],
   );
   const fields = useMemo(() => getRecordFields(module), [module]);
   const filtered = useMemo(() => {
@@ -1110,6 +1510,15 @@ export default function ModuleWorkspace({
       />
     );
   }
+  if (module.title === "Financial Reports") {
+    return (
+      <FinancialReportSummary
+        module={module}
+        entries={cashflowEntries}
+        onNotify={onNotify}
+      />
+    );
+  }
 
   if (isRiderPortal) {
     return <RiderPortal />;
@@ -1136,11 +1545,13 @@ export default function ModuleWorkspace({
       <ReadOnlyModuleWorkspace
         module={module}
         records={records}
+        inventoryStockLevels={inventoryStockLevels}
         cashflowEntries={cashflowEntries}
         employees={employeeRecords}
         departments={departmentRecords}
         shipments={shipments}
         stations={stations}
+        onNotify={onNotify}
       />
     );
   }
@@ -1280,7 +1691,9 @@ export default function ModuleWorkspace({
                 {hasOwnerColumn && (
                   <td className="strong-cell">{record.owner || "—"}</td>
                 )}
-                {hasLocationColumn && <td>{record.location || "—"}</td>}
+                {hasLocationColumn && (
+                  <td>{(recordNamesById.get(record.location) ?? record.location) || "—"}</td>
+                )}
                 {customFields.map((field) => {
                   const value = record.fields[field.key];
                   const displayValue =
@@ -1441,20 +1854,51 @@ export default function ModuleWorkspace({
 function ReadOnlyModuleWorkspace({
   module,
   records,
+  inventoryStockLevels,
   cashflowEntries,
   employees,
   departments,
   shipments,
   stations,
+  onNotify,
 }: {
   module: ModuleEntry;
   records: ModuleRecord[];
+  inventoryStockLevels: InventoryStockLevel[];
   cashflowEntries: CashflowEntry[];
   employees: ModuleRecord[];
   departments: ModuleRecord[];
   shipments: Shipment[];
   stations: KenyaStation[];
+  onNotify: (message: string) => void;
 }) {
+  if (
+    ["Inventory Overview", "Station Inventory", "Station Stock", "Reorder Management"].includes(module.title)
+  ) {
+    return <InventorySummary module={module} stockLevels={inventoryStockLevels} />;
+  }
+  if (module.title === "Station Performance" || module.title === "Station Reports") {
+    return (
+      <StationPerformanceSummary
+        module={module}
+        stations={stations}
+        shipments={shipments}
+        employees={employees}
+        onNotify={onNotify}
+      />
+    );
+  }
+  if (["Operational Reports", "Shipment Reports", "Delivery Reports"].includes(module.title)) {
+    return (
+      <ShipmentReportSummary
+        module={module}
+        shipments={shipments}
+        stations={stations}
+        onNotify={onNotify}
+      />
+    );
+  }
+
   const isHrDashboard = module.title === "HR Dashboard";
   const isDriverDirectory = module.title === "Drivers";
   const isStationStaffDirectory = module.title === "Station Staff";
@@ -1621,6 +2065,393 @@ function ReadOnlyModuleWorkspace({
           </div>
         </section>
       )}
+    </>
+  );
+}
+
+function InventorySummary({
+  module,
+  stockLevels,
+}: {
+  module: ModuleEntry;
+  stockLevels: InventoryStockLevel[];
+}) {
+  const [query, setQuery] = useState("");
+  const [warehouseFilter, setWarehouseFilter] = useState("All warehouses");
+  const isReorderView = module.title === "Reorder Management";
+  const warehouses = Array.from(
+    new Set(stockLevels.map((level) => level.warehouseName)),
+  ).sort((left, right) => left.localeCompare(right));
+  const lowStockLevels = stockLevels.filter(
+    (level) => level.reorderLevel > 0 && level.quantity <= level.reorderLevel,
+  );
+  const stockedProducts = new Set(
+    stockLevels.filter((level) => level.quantity > 0).map((level) => level.productId),
+  );
+  const filteredLevels = stockLevels.filter((level) => {
+    const matchesWarehouse =
+      warehouseFilter === "All warehouses" || level.warehouseName === warehouseFilter;
+    const matchesQuery = [
+      level.productName,
+      level.productReference,
+      level.warehouseName,
+      level.stationName,
+    ]
+      .join(" ")
+      .toLowerCase()
+      .includes(query.trim().toLowerCase());
+    return (
+      matchesWarehouse
+      && matchesQuery
+      && (!isReorderView || (level.reorderLevel > 0 && level.quantity <= level.reorderLevel))
+    );
+  });
+
+  function exportRows() {
+    const rows = [
+      ["Product", "SKU", "Warehouse", "Station", "On hand", "Unit", "Reorder level", "Stock status"],
+      ...filteredLevels.map((level) => [
+        level.productName,
+        level.productReference,
+        level.warehouseName,
+        level.stationName,
+        String(level.quantity),
+        level.unit,
+        String(level.reorderLevel),
+        level.reorderLevel > 0 && level.quantity <= level.reorderLevel
+          ? "Reorder required"
+          : level.reorderLevel > 0
+            ? "In stock"
+            : "No threshold",
+      ]),
+    ];
+    const csv = rows
+      .map((row) => row.map((value) => `"${value.replaceAll('"', '""')}"`).join(","))
+      .join("\r\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${module.key}-stock.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  return (
+    <>
+      <div className="welcome-row page-title-row module-title-row">
+        <div>
+          <p className="eyebrow">{module.groupTitle} / {module.title}</p>
+          <h1>{module.title}</h1>
+          <p className="page-intro">{descriptionFor(module)}</p>
+        </div>
+        <div className="welcome-actions">
+          <button className="button button-outline" onClick={() => window.print()}>
+            <FileText size={15} /> Print
+          </button>
+          <button className="button button-outline" onClick={exportRows}>
+            <Download size={15} /> Export CSV
+          </button>
+        </div>
+      </div>
+
+      <section className="metrics-grid">
+        <StatCard
+          icon={Package}
+          tone="blue"
+          tag="Inventory"
+          label="Product locations"
+          value={stockLevels.length}
+          unit="balances"
+          caption="Active product and warehouse pairs"
+          href="#inventory-stock-levels"
+        />
+        <StatCard
+          icon={ShieldCheck}
+          tone="green"
+          tag="On hand"
+          label="Products with stock"
+          value={stockedProducts.size}
+          unit="products"
+          caption="Products with a positive balance"
+          href="#inventory-stock-levels"
+        />
+        <StatCard
+          icon={Clock3}
+          tone="orange"
+          tag="Reorder"
+          label="At or below threshold"
+          value={lowStockLevels.length}
+          unit="balances"
+          caption="Configured reorder levels reached"
+          href="#inventory-stock-levels"
+        />
+        <StatCard
+          icon={MapPin}
+          tone="purple"
+          tag="Network"
+          label="Warehouses"
+          value={warehouses.length}
+          unit="locations"
+          caption="Active warehouse locations"
+          href="#inventory-stock-levels"
+        />
+      </section>
+
+      <section className="panel full-table-panel" id="inventory-stock-levels">
+        <div className="panel-heading">
+          <div>
+            <h2>{isReorderView ? "Items requiring reorder" : "Stock by product and warehouse"}</h2>
+            <p>
+              {isReorderView
+                ? "Products at or below their configured reorder quantity."
+                : "Balances are updated from received stock movements and reconciled counts."}
+            </p>
+          </div>
+        </div>
+        <DataTable
+          ariaLabel={`${module.title} balances`}
+          toolbar={
+            <div className="table-toolbar">
+              <div className="search-field module-search">
+                <Search size={16} />
+                <input
+                  aria-label={`Search ${module.title}`}
+                  placeholder="Search products or warehouses..."
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </div>
+              <div className="toolbar-actions">
+                <select
+                  aria-label="Filter by warehouse"
+                  className="page-size-select"
+                  value={warehouseFilter}
+                  onChange={(event) => setWarehouseFilter(event.target.value)}
+                >
+                  <option>All warehouses</option>
+                  {warehouses.map((warehouse) => <option key={warehouse}>{warehouse}</option>)}
+                </select>
+              </div>
+            </div>
+          }
+          tableClassName="shipment-table module-record-table"
+        >
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Product / SKU</th>
+              <th>Warehouse</th>
+              <th>Station</th>
+              <th>On hand</th>
+              <th>Reorder level</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filteredLevels.map((level, index) => {
+              const isLow = level.reorderLevel > 0 && level.quantity <= level.reorderLevel;
+              const status = level.reorderLevel <= 0
+                ? "No threshold"
+                : isLow
+                  ? "Reorder required"
+                  : "In stock";
+              return (
+                <tr key={`${level.productId}:${level.warehouseId}`}>
+                  <td>{index + 1}</td>
+                  <td>
+                    <strong>{level.productName}</strong>
+                    <span className="cell-caption">{level.productReference}</span>
+                  </td>
+                  <td>{level.warehouseName}</td>
+                  <td>{level.stationName || "—"}</td>
+                  <td>{level.quantity.toLocaleString("en-KE", { maximumFractionDigits: 3 })} {level.unit}</td>
+                  <td>{level.reorderLevel.toLocaleString("en-KE", { maximumFractionDigits: 3 })}</td>
+                  <td><StatusTag status={status} /></td>
+                </tr>
+              );
+            })}
+            {filteredLevels.length === 0 && (
+              <tr>
+                <td className="empty-row" colSpan={7}>
+                  <TableEmptyState
+                    icon={Package}
+                    title={
+                      isReorderView && lowStockLevels.length === 0
+                        ? "No items need reordering"
+                        : stockLevels.length
+                          ? "No balances match these filters"
+                          : "No inventory balances yet"
+                    }
+                    description={
+                      isReorderView && lowStockLevels.length === 0
+                        ? "All products are above their configured reorder levels."
+                        : "Add an active product and warehouse, then receive stock to populate this view."
+                    }
+                  />
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </DataTable>
+      </section>
+    </>
+  );
+}
+
+function FinancialReportSummary({
+  module,
+  entries,
+  onNotify,
+}: {
+  module: ModuleEntry;
+  entries: CashflowEntry[];
+  onNotify: (message: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [typeFilter, setTypeFilter] = useState<"all" | CashflowEntry["type"]>("all");
+  const filteredEntries = entries
+    .filter((entry) => {
+      const searchText = [
+        entry.date,
+        entry.type,
+        entry.category,
+        entry.station,
+        entry.reference,
+        entry.description,
+      ].join(" ").toLowerCase();
+      return searchText.includes(query.trim().toLowerCase())
+        && (typeFilter === "all" || entry.type === typeFilter);
+    })
+    .sort((left, right) => right.date.localeCompare(left.date));
+  const incomeTotal = entries
+    .filter((entry) => entry.type === "Income")
+    .reduce((total, entry) => total + entry.amount, 0);
+  const expenseTotal = entries
+    .filter((entry) => entry.type === "Expense")
+    .reduce((total, entry) => total + entry.amount, 0);
+
+  function exportRows() {
+    const rows = [
+      ["Date", "Type", "Category", "Station", "Reference", "Description", "Amount (KES)"],
+      ...filteredEntries.map((entry) => [
+        entry.date,
+        entry.type,
+        entry.category,
+        entry.station,
+        entry.reference,
+        entry.description,
+        String(entry.amount),
+      ]),
+    ];
+    const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
+    const href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = href;
+    link.download = `${module.key}-cashflow.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+    onNotify("Financial report CSV downloaded.");
+  }
+
+  return (
+    <>
+      <div className="welcome-row page-title-row module-title-row">
+        <div>
+          <p className="eyebrow">{module.groupTitle} / {module.title}</p>
+          <h1>{module.title}</h1>
+          <p className="page-intro">{descriptionFor(module)}</p>
+        </div>
+        <div className="toolbar-actions">
+          <button className="button button-outline" onClick={() => window.print()}>
+            <FileText size={15} /> Print
+          </button>
+          <button className="button button-outline" onClick={exportRows}>
+            <Download size={15} /> Export CSV
+          </button>
+        </div>
+      </div>
+      <section className="metrics-grid">
+        <StatCard icon={FileText} tone="blue" tag="Recorded" label="Income" value={formatKenyanCurrency(incomeTotal)} caption="Manually recorded income entries" href="#financial-report-table" />
+        <StatCard icon={ShieldCheck} tone="green" tag="Recorded" label="Expenses" value={formatKenyanCurrency(expenseTotal)} caption="Manually recorded expense entries" href="#financial-report-table" />
+        <StatCard icon={ArrowUpDown} tone="purple" tag="Net" label="Net recorded cashflow" value={formatKenyanCurrency(incomeTotal - expenseTotal)} caption="Income less recorded expenses" href="#financial-report-table" />
+      </section>
+      <section className="panel full-table-panel" id="financial-report-table">
+        <div className="panel-heading">
+          <div>
+            <h2>Income and expense activity</h2>
+            <p>These are manually recorded entries, not independently verified settlements or an accounting balance.</p>
+          </div>
+        </div>
+        <DataTable
+          ariaLabel="Financial Reports cashflow activity"
+          tableClassName="shipment-table module-record-table"
+          toolbar={
+            <div className="table-toolbar">
+              <div className="search-field module-search">
+                <Search size={16} />
+                <input
+                  aria-label="Search financial report"
+                  placeholder="Search date, category, station or reference..."
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </div>
+              <select
+                aria-label="Filter financial report by type"
+                className="page-size-select"
+                value={typeFilter}
+                onChange={(event) => setTypeFilter(event.target.value as typeof typeFilter)}
+              >
+                <option value="all">All entry types</option>
+                <option value="Income">Income</option>
+                <option value="Expense">Expense</option>
+              </select>
+            </div>
+          }
+        >
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Type</th>
+              <th>Category</th>
+              <th>Station</th>
+              <th>Reference</th>
+              <th>Description</th>
+              <th>Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filteredEntries.map((entry) => (
+              <tr key={entry.id}>
+                <td>{entry.date}</td>
+                <td>{entry.type}</td>
+                <td>{entry.category}</td>
+                <td>{entry.station}</td>
+                <td>{entry.reference || "—"}</td>
+                <td>{entry.description}</td>
+                <td className="strong-cell">{formatKenyanCurrency(entry.amount)}</td>
+              </tr>
+            ))}
+            {filteredEntries.length === 0 && (
+              <tr>
+                <td className="empty-row" colSpan={7}>
+                  <TableEmptyState
+                    icon={FileText}
+                    title={entries.length ? "No entries match these filters" : "No financial entries yet"}
+                    description={entries.length
+                      ? "Try another search term or entry type."
+                      : "Manually recorded income and expense entries will appear here."}
+                  />
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </DataTable>
+      </section>
     </>
   );
 }
@@ -2697,8 +3528,9 @@ function RecordForm({
         <div className={isEmployee ? "employee-form-scroll" : undefined}>
           <div className="form-grid module-form-grid">
             {fields.map((field) => {
-              const value =
-                record?.fields[field.key] ??
+              const value = field.key === "status"
+                ? record?.status
+                : record?.fields[field.key] ??
                 (field.key === "name"
                   ? record?.name
                   : field.key === "reference"
@@ -2973,11 +3805,14 @@ function RecordDetail({
     if (key === "employeeId") {
       return employees.find((employee) => employee.id === value)?.name ?? value;
     }
-    if (key.endsWith("Id") || key === "owner") {
+    if (key.endsWith("Id") || key === "owner" || key === "location") {
       return relatedRecords.find((relatedRecord) => relatedRecord.id === value)?.name ?? value;
     }
     return value;
   };
+  const displayLocation =
+    relatedRecords.find((relatedRecord) => relatedRecord.id === record.location)?.name
+    ?? record.location;
   const [updateError, setUpdateError] = useState("");
   const [conversionError, setConversionError] = useState("");
   const [convertingQuotation, setConvertingQuotation] = useState(false);
@@ -3059,111 +3894,12 @@ function RecordDetail({
         backdropClassName="detail-backdrop"
         headerClassName="employee-drawer-shell-head"
         bodyClassName="record-detail-shell-body employee-detail-shell-body"
-        header={
-          <div className="employee-drawer-head">
-            <span className="eyebrow">
-              {module.groupTitle} / EMPLOYEE PROFILE
-            </span>
-            <div className="employee-drawer-tools">
-              {canWrite && (
-                <div className="employee-actions">
-                  <button
-                    className="employee-actions-trigger"
-                    type="button"
-                    aria-expanded={actionsOpen}
-                    aria-haspopup="menu"
-                    onClick={() => setActionsOpen((open) => !open)}
-                  >
-                    <MoreHorizontal size={17} /> <span>Actions</span>
-                  </button>
-                  {actionsOpen && (
-                    <div
-                      className="employee-actions-menu"
-                      role="menu"
-                      aria-label="Employee actions"
-                    >
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setActionsOpen(false);
-                          onEdit();
-                        }}
-                      >
-                        Edit employee details
-                      </button>
-                      <div className="employee-action-status">
-                        <span>Employment status</span>
-                        <SearchableSelect
-                          className="employee-status-select"
-                          hideLabel
-                          label="Employment status"
-                          name={`employee-status-${record.id}`}
-                          onChange={(value) => {
-                            setActionsOpen(false);
-                            void updateStatus(value);
-                          }}
-                          options={employeeStatuses}
-                          value={record.status}
-                        />
-                      </div>
-                      {isDriverEmployee && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          disabled={invitingDriver}
-                          onClick={() => {
-                            setActionsOpen(false);
-                            void inviteDriver();
-                          }}
-                        >
-                          {invitingDriver
-                            ? "Sending invitation…"
-                            : "Invite as platform driver"}
-                        </button>
-                      )}
-                      <button
-                        className="danger-action"
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setActionsOpen(false);
-                          onDelete();
-                        }}
-                      >
-                        Delete employee
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setActionsOpen(false);
-                          window.print();
-                        }}
-                      >
-                        Print profile
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-              <button
-                className="icon-button"
-                aria-label="Close employee details"
-                onClick={onClose}
-              >
-                <X size={18} />
-              </button>
-            </div>
-          </div>
-        }
       >
         <div className="employee-profile-hero">
           <div className="employee-profile-avatar" aria-hidden="true">
             {initials || "E"}
           </div>
           <div className="employee-profile-main">
-            <h2 id="record-detail-title">{record.name}</h2>
             <p>
               {jobTitle}
               <span aria-hidden="true">·</span>
@@ -3172,6 +3908,84 @@ function RecordDetail({
           </div>
           <StatusTag status={record.status} />
         </div>
+        {canWrite && (
+          <div className="employee-profile-actions">
+            <div className="employee-actions">
+              <button
+                className="employee-actions-trigger"
+                type="button"
+                aria-expanded={actionsOpen}
+                aria-haspopup="menu"
+                onClick={() => setActionsOpen((open) => !open)}
+              >
+                <MoreHorizontal size={17} /> <span>Actions</span>
+              </button>
+              {actionsOpen && (
+                <div className="employee-actions-menu" role="menu" aria-label="Employee actions">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setActionsOpen(false);
+                      onEdit();
+                    }}
+                  >
+                    Edit employee details
+                  </button>
+                  <div className="employee-action-status">
+                    <span>Employment status</span>
+                    <SearchableSelect
+                      className="employee-status-select"
+                      hideLabel
+                      label="Employment status"
+                      name={`employee-status-${record.id}`}
+                      onChange={(value) => {
+                        setActionsOpen(false);
+                        void updateStatus(value);
+                      }}
+                      options={employeeStatuses}
+                      value={record.status}
+                    />
+                  </div>
+                  {isDriverEmployee && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={invitingDriver}
+                      onClick={() => {
+                        setActionsOpen(false);
+                        void inviteDriver();
+                      }}
+                    >
+                      {invitingDriver ? "Sending invitation…" : "Invite as platform driver"}
+                    </button>
+                  )}
+                  <button
+                    className="danger-action"
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setActionsOpen(false);
+                      onDelete();
+                    }}
+                  >
+                    Delete employee
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setActionsOpen(false);
+                      window.print();
+                    }}
+                  >
+                    Print profile
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
         <p className="employee-reference">
           Employee ID <strong>{record.reference || "Not assigned"}</strong>
         </p>
@@ -3239,18 +4053,6 @@ function RecordDetail({
       headerClassName="record-drawer-shell-head"
       bodyClassName="record-detail-shell-body"
       footerClassName="record-detail-footer"
-      header={
-        <div className="record-drawer-head">
-          <span className="eyebrow">{module.groupTitle} / RECORD DETAIL</span>
-          <button
-            className="icon-button"
-            aria-label="Close details"
-            onClick={onClose}
-          >
-            <X size={18} />
-          </button>
-        </div>
-      }
       footer={
         <div className="record-drawer-actions">
           {canWrite && (
@@ -3311,7 +4113,6 @@ function RecordDetail({
       }
     >
       <div className="record-drawer-title">
-        <h2 id="record-detail-title">{record.name}</h2>
         <StatusTag status={record.status} />
       </div>
       <p className="record-drawer-ref">{record.reference}</p>
@@ -3325,7 +4126,7 @@ function RecordDetail({
         {hasLocation && (
           <div>
             <span>Station / location</span>
-            <strong>{record.location || "—"}</strong>
+            <strong>{displayLocation || "—"}</strong>
           </div>
         )}
         {hasAmount && (
@@ -3362,6 +4163,7 @@ function RecordDetail({
             .filter(
               ([key, value]) =>
                 value &&
+                !internalRecordFieldKeys.has(key) &&
                 ![
                   "name",
                   "reference",

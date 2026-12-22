@@ -220,10 +220,6 @@ export function PlatformOrganizationRegistry({ view = "organizations" }: { view?
         headerClassName="platform-access-header"
         bodyClassName="platform-access-body"
         footerClassName="platform-access-footer"
-        header={<>
-          <span className="platform-access-icon"><ShieldCheck size={21} /></span>
-          <h2 id="platform-access-title">Open {accessTarget.name} as platform admin?</h2>
-        </>}
         footer={<div className="platform-modal-actions">
           <button className="platform-button platform-button-secondary" disabled={accessBusy} onClick={() => setAccessTarget(null)}>Cancel</button>
           <button className="platform-button platform-button-primary" disabled={accessBusy} onClick={() => void enterOrganization()}>{accessBusy ? <LoaderCircle size={15} className="platform-spin" /> : <LogIn size={15} />}{accessBusy ? "Opening workspace" : "Continue as admin"}</button>

@@ -14,6 +14,18 @@ export type ModuleRecord = {
   fields: Record<string, string>;
 };
 
+export type InventoryStockLevel = {
+  productId: string;
+  productName: string;
+  productReference: string;
+  unit: string;
+  warehouseId: string;
+  warehouseName: string;
+  stationName: string;
+  quantity: number;
+  reorderLevel: number;
+};
+
 export type ModuleFormField = {
   key: string;
   label: string;
@@ -516,7 +528,7 @@ export function getRecordFields(module: ModuleEntry): ModuleFormField[] {
       { key: "reference", label: "SKU", required: true, type: "text" },
       { key: "categoryId", label: "Category", required: false, type: "category-select" },
       { key: "unit", label: "Unit of measure", required: true, type: "select", options: ["Each", "Box", "Pack", "Kilogram", "Litre", "Other"] },
-      { key: "quantity", label: "Reorder level", required: false, type: "number" },
+      { key: "reorderLevel", label: "Reorder level", required: false, type: "number" },
       { key: "amount", label: "Unit cost (KES)", required: false, type: "number" },
       { key: "status", label: "Item status", required: true, type: "select", options: ["Active", "Inactive", "Discontinued"] },
     ],
@@ -574,8 +586,10 @@ export function getRecordFields(module: ModuleEntry): ModuleFormField[] {
     ],
     "Stock Counts": [
       { key: "name", label: "Count session", required: true, type: "text" },
+      { key: "productId", label: "Product / item", required: true, type: "product-select" },
       { key: "location", label: "Warehouse", required: true, type: "warehouse-select" },
       { key: "countDate", label: "Count date", required: true, type: "date" },
+      { key: "countedQuantity", label: "Quantity counted", required: true, type: "number" },
       { key: "owner", label: "Count lead", required: true, type: "staff-select" },
       { key: "status", label: "Count status", required: true, type: "select", options: ["Scheduled", "In progress", "Submitted", "Reconciled"] },
       { key: "notes", label: "Count scope and notes", required: false, type: "textarea" },

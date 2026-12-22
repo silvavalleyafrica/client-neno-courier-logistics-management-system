@@ -5,6 +5,10 @@ import {
   refreshCustomerInvoiceStatus,
   validateCustomerInvoicePayment,
 } from "@/app/lib/tenant-invoice-payments";
+import {
+  refreshSupplierInvoiceStatus,
+  validateSupplierInvoicePayment,
+} from "@/app/lib/tenant-supplier-invoice-payments";
 import { assignDriverToVehicle } from "@/app/lib/tenant-vehicle-assignments";
 import {
   isInventoryMovementModule,
@@ -189,6 +193,44 @@ export async function POST(request: Request) {
         }
       });
       return apiJson({ id }, 201);
+    }
+
+    if (moduleEntry.title === "Supplier Payments") {
+      const supplierId = requiredText(fields.supplierId, "Supplier", 100);
+      const invoiceId = optionalText(fields.invoiceId, 100);
+      if (amount <= 0) {
+        throw new TenantApiError("Payment amount must be a positive amount.");
+      }
+
+      const saved = await withTenantTransaction(context.database, async (client) => {
+        await validateSupplierInvoicePayment(client, {
+          invoiceId: invoiceId ?? undefined,
+          supplierId,
+          amount,
+          status,
+        });
+        await client.query(
+          `INSERT INTO module_records
+             (id, module_key, name, reference, status, owner, location, amount_kes, notes, fields, created_by_user_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::JSONB, $11)`,
+          [
+            id,
+            moduleKey,
+            name,
+            reference,
+            status,
+            owner,
+            location,
+            amount,
+            notes,
+            JSON.stringify(fields),
+            context.user.id,
+          ],
+        );
+        if (invoiceId) await refreshSupplierInvoiceStatus(client, invoiceId);
+        return { id };
+      });
+      return apiJson(saved, 201);
     }
 
     if (moduleEntry.title === "Asset Disposal") {

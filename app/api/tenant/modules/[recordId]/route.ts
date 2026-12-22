@@ -4,6 +4,10 @@ import {
   refreshCustomerInvoiceStatus,
   validateCustomerInvoicePayment,
 } from "@/app/lib/tenant-invoice-payments";
+import {
+  refreshSupplierInvoiceStatus,
+  validateSupplierInvoicePayment,
+} from "@/app/lib/tenant-supplier-invoice-payments";
 import { assignDriverToVehicle } from "@/app/lib/tenant-vehicle-assignments";
 import {
   isInventoryMovementModule,
@@ -263,6 +267,87 @@ export async function PATCH(
       return apiJson(updated);
     }
 
+    if (moduleEntry.title === "Supplier Payments") {
+      const supplierId = requiredText(fields.supplierId, "Supplier", 100);
+      const invoiceId = optionalText(fields.invoiceId, 100);
+      if (amount <= 0) {
+        throw new TenantApiError("Payment amount must be a positive amount.");
+      }
+
+      const updated = await withTenantTransaction(apiContext.database, async (client) => {
+        const existing = await client.query<{
+          fields: Record<string, string>;
+          module_key: string;
+        }>(
+          `SELECT module_key, fields
+           FROM module_records
+           WHERE id = $1
+           FOR UPDATE`,
+          [recordId],
+        );
+        if (!existing.rows[0] || existing.rows[0].module_key !== moduleKey) {
+          throw new TenantApiError("Supplier payment record was not found.", 404);
+        }
+
+        const previousInvoiceId = optionalText(existing.rows[0].fields.invoiceId, 100);
+        const affectedInvoiceIds = Array.from(
+          new Set([previousInvoiceId, invoiceId].filter((value): value is string => Boolean(value))),
+        ).sort();
+        const supplierInvoiceModuleKey = moduleByTitle.get("Supplier Invoices")?.key;
+        if (!supplierInvoiceModuleKey && affectedInvoiceIds.length > 0) {
+          throw new TenantApiError("Supplier invoice workspace is unavailable.", 500);
+        }
+        for (const affectedInvoiceId of affectedInvoiceIds) {
+          await client.query(
+            `SELECT id
+             FROM module_records
+             WHERE id = $1 AND module_key = $2
+             FOR UPDATE`,
+            [affectedInvoiceId, supplierInvoiceModuleKey],
+          );
+        }
+        await validateSupplierInvoicePayment(client, {
+          invoiceId: invoiceId ?? undefined,
+          supplierId,
+          amount,
+          status,
+          paymentId: recordId,
+        });
+
+        await client.query(
+          `UPDATE module_records
+           SET module_key = $2,
+               name = $3,
+               reference = $4,
+               status = $5,
+               owner = $6,
+               location = $7,
+               amount_kes = $8,
+               notes = $9,
+               fields = $10::JSONB,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [
+            recordId,
+            moduleKey,
+            name,
+            reference,
+            status,
+            owner,
+            location,
+            amount,
+            notes,
+            JSON.stringify(fields),
+          ],
+        );
+        for (const affectedInvoiceId of affectedInvoiceIds) {
+          await refreshSupplierInvoiceStatus(client, affectedInvoiceId);
+        }
+        return { id: recordId };
+      });
+      return apiJson(updated);
+    }
+
     if (moduleEntry.title === "Asset Disposal") {
       const updated = await withTenantTransaction(apiContext.database, async (client) => {
         const existing = await client.query<{
@@ -513,6 +598,40 @@ export async function DELETE(
         }
         await client.query("DELETE FROM module_records WHERE id = $1", [recordId]);
         if (invoiceId) await refreshCustomerInvoiceStatus(client, invoiceId);
+        return { id: recordId };
+      });
+      return apiJson(deleted);
+    }
+
+    if (recordModule?.title === "Supplier Payments") {
+      const deleted = await withTenantTransaction(apiContext.database, async (client) => {
+        const existing = await client.query<{
+          fields: Record<string, string>;
+          module_key: string;
+        }>(
+          `SELECT module_key, fields
+           FROM module_records
+           WHERE id = $1
+           FOR UPDATE`,
+          [recordId],
+        );
+        if (!existing.rows[0] || moduleByKey.get(existing.rows[0].module_key)?.title !== "Supplier Payments") {
+          throw new TenantApiError("Supplier payment record was not found.", 404);
+        }
+        const invoiceId = optionalText(existing.rows[0].fields.invoiceId, 100);
+        if (invoiceId) {
+          const supplierInvoiceModuleKey = moduleByTitle.get("Supplier Invoices")?.key;
+          if (!supplierInvoiceModuleKey) throw new Error("Missing Supplier Invoices module configuration.");
+          await client.query(
+            `SELECT id
+             FROM module_records
+             WHERE id = $1 AND module_key = $2
+             FOR UPDATE`,
+            [invoiceId, supplierInvoiceModuleKey],
+          );
+        }
+        await client.query("DELETE FROM module_records WHERE id = $1", [recordId]);
+        if (invoiceId) await refreshSupplierInvoiceStatus(client, invoiceId);
         return { id: recordId };
       });
       return apiJson(deleted);

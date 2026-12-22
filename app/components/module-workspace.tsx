@@ -48,6 +48,7 @@ type Props = {
   onUpdate: (record: ModuleRecord) => Promise<void>;
   onDelete: (recordId: string) => Promise<void>;
   onCreateInvoiceFromQuotation: (quotationId: string) => Promise<void>;
+  onRecordCashflow: (type: CashflowEntry["type"]) => void;
   onInviteDriver: (employeeId: string) => Promise<string>;
   onManifestAction: (
     manifestId: string,
@@ -60,6 +61,102 @@ type Props = {
 };
 
 const internalRecordFieldKeys = new Set(["previousAssetStatus"]);
+
+function recordStationName(record: ModuleRecord) {
+  return (
+    record.fields.station?.trim()
+    || record.fields.location?.trim()
+    || record.location.trim()
+  );
+}
+
+function shipmentStationName(shipment: Shipment) {
+  return shipment.destinationStation || shipment.to || shipment.station;
+}
+
+function recordBelongsToStation(record: ModuleRecord, stationName: string) {
+  return recordStationName(record).toLowerCase() === stationName.toLowerCase();
+}
+
+function recordMatchesStationScope(record: ModuleRecord, stationName: string) {
+  const recordStation = recordStationName(record);
+  return !recordStation
+    || recordStation.toLowerCase() === "network-wide"
+    || recordBelongsToStation(record, stationName);
+}
+
+type ShipmentRevenueRow = {
+  shipment: Shipment;
+  amount: number;
+  station: string;
+  paymentSource: string;
+};
+
+function paidShipmentRevenue(shipments: Shipment[], records: ModuleRecord[]): ShipmentRevenueRow[] {
+  const invoiceModuleKey = moduleByTitle.get("Invoices")?.key;
+  const paymentModuleKey = moduleByTitle.get("Payments")?.key;
+  const invoicesByWaybill = new Map<string, ModuleRecord>();
+  const verifiedPaymentsByInvoice = new Map<string, number>();
+
+  for (const record of records) {
+    if (record.moduleKey === invoiceModuleKey && record.fields.waybill?.trim()) {
+      invoicesByWaybill.set(record.fields.waybill.trim().toUpperCase(), record);
+    }
+    if (
+      record.moduleKey === paymentModuleKey
+      && record.status.toLowerCase() === "verified"
+      && record.fields.invoiceId?.trim()
+    ) {
+      const invoiceId = record.fields.invoiceId.trim();
+      verifiedPaymentsByInvoice.set(
+        invoiceId,
+        (verifiedPaymentsByInvoice.get(invoiceId) ?? 0) + Number(record.amount || record.fields.amount || 0),
+      );
+    }
+  }
+
+  return shipments.flatMap((shipment) => {
+    const invoice = invoicesByWaybill.get(shipment.id.trim().toUpperCase());
+    const verifiedAmount = invoice
+      ? verifiedPaymentsByInvoice.get(invoice.id) ?? 0
+      : 0;
+    const invoiceAmount = invoice
+      ? Number(invoice.amount || invoice.fields.total || 0)
+      : 0;
+    const manuallyPaid = shipment.paymentStatus?.toLowerCase().startsWith("paid") ?? false;
+    const invoiceMarkedPaid = invoice
+      ? ["paid", "paid — manually recorded"].includes(invoice.status.toLowerCase())
+        || invoice.fields.paymentStatus?.toLowerCase().startsWith("paid") === true
+      : false;
+    const verifiedInvoicePaid = invoiceAmount > 0 && verifiedAmount >= invoiceAmount;
+
+    if (manuallyPaid) {
+      return [{
+        shipment,
+        amount: shipment.amount,
+        station: shipmentStationName(shipment),
+        paymentSource: "Manually recorded",
+      }];
+    }
+    if (verifiedInvoicePaid) {
+      return [{
+        shipment,
+        amount: verifiedAmount,
+        station: shipmentStationName(shipment),
+        paymentSource: "Verified invoice payment",
+      }];
+    }
+    if (invoiceMarkedPaid) {
+      return [{
+        shipment,
+        amount: invoiceAmount || shipment.amount,
+        station: shipmentStationName(shipment),
+        paymentSource: "Invoice marked paid",
+      }];
+    }
+    return [];
+  });
+}
 
 function toCsv(records: ModuleRecord[]) {
   const fieldKeys = Array.from(
@@ -1071,6 +1168,7 @@ const readOnlyModuleTitles = new Set([
   "Fleet Performance",
   "Sales Overview",
   "Financial Overview",
+  "Revenue Reports",
   "General Ledger",
   "Income",
   "Expenses",
@@ -1195,6 +1293,7 @@ export default function ModuleWorkspace({
   onUpdate,
   onDelete,
   onCreateInvoiceFromQuotation,
+  onRecordCashflow,
   onInviteDriver,
   onManifestAction,
   onNotify,
@@ -1222,11 +1321,33 @@ export default function ModuleWorkspace({
   const [formError, setFormError] = useState("");
   const [isRecordSubmitting, setIsRecordSubmitting] = useState(false);
   const [trackingLookup, setTrackingLookup] = useState("");
+  const [financeStationFilter, setFinanceStationFilter] = useState("all");
   const recordSubmissionInFlight = useRef(false);
 
+  const isFinanceModule = module.groupKey === "finance-accounting" || module.title === "Financial Reports";
   const moduleRecords = records.filter(
     (record) => record.moduleKey === module.key,
   );
+  const scopedModuleRecords = isFinanceModule && financeStationFilter !== "all"
+    ? moduleRecords.filter((record) => recordMatchesStationScope(record, financeStationFilter))
+    : moduleRecords;
+  const scopedCashflowEntries = isFinanceModule && financeStationFilter !== "all"
+    ? cashflowEntries.filter((entry) => entry.station === financeStationFilter)
+    : cashflowEntries;
+  const scopedShipments = isFinanceModule && financeStationFilter !== "all"
+    ? shipments.filter((shipment) => shipmentStationName(shipment) === financeStationFilter)
+    : shipments;
+  const financeStationFilterControl = isFinanceModule
+    ? <FinanceStationFilter
+        stations={stations}
+        value={financeStationFilter}
+        onChange={(station) => {
+          setFinanceStationFilter(station);
+          setCurrentPage(1);
+          setStatusFilter("All statuses");
+        }}
+      />
+    : null;
   const recordNamesById = useMemo(
     () => new Map(records.map((record) => [record.id, record.name])),
     [records],
@@ -1234,7 +1355,7 @@ export default function ModuleWorkspace({
   const fields = useMemo(() => getRecordFields(module), [module]);
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return moduleRecords
+    return scopedModuleRecords
       .filter((record) => {
         const matchesQuery =
           !needle ||
@@ -1277,7 +1398,7 @@ export default function ModuleWorkspace({
               });
         return comparison * (sortDirection === "asc" ? 1 : -1);
       });
-  }, [moduleRecords, query, statusFilter, sortKey, sortDirection]);
+  }, [scopedModuleRecords, query, statusFilter, sortKey, sortDirection]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const visiblePage = Math.min(currentPage, pageCount);
   const pageRecords = filtered.slice(
@@ -1285,7 +1406,7 @@ export default function ModuleWorkspace({
     visiblePage * pageSize,
   );
   const statuses = Array.from(
-    new Set(moduleRecords.map((record) => record.status)),
+    new Set(scopedModuleRecords.map((record) => record.status)),
   );
   const isJournal = module.title === "Journal Entries";
   const isIntegration = module.groupKey === "integrations";
@@ -1347,12 +1468,12 @@ export default function ModuleWorkspace({
     {
       value: "All statuses",
       label: "All records",
-      count: moduleRecords.length,
+      count: scopedModuleRecords.length,
     },
     ...statuses.map((status) => ({
       value: status,
       label: status,
-      count: moduleRecords.filter((record) => record.status === status).length,
+      count: scopedModuleRecords.filter((record) => record.status === status).length,
     })),
   ];
 
@@ -1514,8 +1635,36 @@ export default function ModuleWorkspace({
     return (
       <FinancialReportSummary
         module={module}
-        entries={cashflowEntries}
+        entries={scopedCashflowEntries}
+        stations={stations}
+        stationFilter={financeStationFilter}
+        onStationChange={setFinanceStationFilter}
         onNotify={onNotify}
+      />
+    );
+  }
+  if (module.title === "Revenue Reports") {
+    return (
+      <RevenueReportSummary
+        module={module}
+        stations={stations}
+        shipments={scopedShipments}
+        records={records}
+        stationFilter={financeStationFilter}
+        onStationChange={setFinanceStationFilter}
+      />
+    );
+  }
+  if (module.title === "Financial Overview") {
+    return (
+      <FinancialOverviewSummary
+        module={module}
+        stations={stations}
+        shipments={scopedShipments}
+        records={records}
+        entries={scopedCashflowEntries}
+        stationFilter={financeStationFilter}
+        onStationChange={setFinanceStationFilter}
       />
     );
   }
@@ -1546,11 +1695,15 @@ export default function ModuleWorkspace({
         module={module}
         records={records}
         inventoryStockLevels={inventoryStockLevels}
-        cashflowEntries={cashflowEntries}
+        cashflowEntries={scopedCashflowEntries}
         employees={employeeRecords}
         departments={departmentRecords}
-        shipments={shipments}
+        shipments={scopedShipments}
         stations={stations}
+        financeStationFilter={financeStationFilter}
+        onFinanceStationChange={setFinanceStationFilter}
+        canWrite={canWrite}
+        onRecordCashflow={onRecordCashflow}
         onNotify={onNotify}
       />
     );
@@ -1626,6 +1779,7 @@ export default function ModuleWorkspace({
                 />
               </div>
               <div className="toolbar-actions">
+                {financeStationFilterControl}
                 <SearchableSelect
                   className="page-size-select"
                   hideLabel
@@ -1838,6 +1992,7 @@ export default function ModuleWorkspace({
           relatedRecords={records}
           shipments={shipments}
           stations={stations}
+          defaultStationName={isFinanceModule && financeStationFilter !== "all" ? financeStationFilter : undefined}
           isSubmitting={isRecordSubmitting}
           error={formError}
           onClose={() => {
@@ -1860,6 +2015,10 @@ function ReadOnlyModuleWorkspace({
   departments,
   shipments,
   stations,
+  financeStationFilter,
+  onFinanceStationChange,
+  canWrite,
+  onRecordCashflow,
   onNotify,
 }: {
   module: ModuleEntry;
@@ -1870,6 +2029,10 @@ function ReadOnlyModuleWorkspace({
   departments: ModuleRecord[];
   shipments: Shipment[];
   stations: KenyaStation[];
+  financeStationFilter: string;
+  onFinanceStationChange: (station: string) => void;
+  canWrite: boolean;
+  onRecordCashflow: (type: CashflowEntry["type"]) => void;
   onNotify: (message: string) => void;
 }) {
   if (
@@ -1921,7 +2084,12 @@ function ReadOnlyModuleWorkspace({
   const groupRecords = records.filter((record) => {
     const recordModule = moduleByKey.get(record.moduleKey);
     return recordModule?.groupKey === sourceGroupKey
-      && !readOnlyModuleTitles.has(recordModule.title);
+      && !readOnlyModuleTitles.has(recordModule.title)
+      && (
+        module.groupKey !== "finance-accounting"
+        || financeStationFilter === "all"
+        || recordMatchesStationScope(record, financeStationFilter)
+      );
   });
   const activeRecords = groupRecords.filter((record) =>
     ["active", "approved", "completed", "paid", "posted", "in progress"].includes(record.status.toLowerCase()),
@@ -1953,7 +2121,75 @@ function ReadOnlyModuleWorkspace({
     || module.title === "General Ledger";
 
   if (module.title === "Income" || module.title === "Expenses") {
-    return <CashflowSummary module={module} entries={cashflowEntries} />;
+    return (
+      <CashflowSummary
+        module={module}
+        entries={cashflowEntries}
+        stations={stations}
+        stationFilter={financeStationFilter}
+        onStationChange={onFinanceStationChange}
+        canWrite={canWrite}
+        onRecordCashflow={onRecordCashflow}
+      />
+    );
+  }
+
+  if (module.title === "Accounts Receivable") {
+    return (
+      <AccountsReceivableSummary
+        records={records}
+        shipments={shipments}
+        stations={stations}
+        stationFilter={financeStationFilter}
+        onStationChange={onFinanceStationChange}
+      />
+    );
+  }
+
+  if (module.title === "Accounts Payable") {
+    return (
+      <AccountsPayableSummary
+        records={records}
+        stations={stations}
+        stationFilter={financeStationFilter}
+        onStationChange={onFinanceStationChange}
+      />
+    );
+  }
+
+  if (module.title === "General Ledger") {
+    return (
+      <GeneralLedgerSummary
+        records={records}
+        entries={cashflowEntries}
+        stations={stations}
+        stationFilter={financeStationFilter}
+        onStationChange={onFinanceStationChange}
+      />
+    );
+  }
+
+  if (module.title === "Financial Statements") {
+    return (
+      <FinancialStatementsSummary
+        entries={cashflowEntries}
+        stations={stations}
+        stationFilter={financeStationFilter}
+        onStationChange={onFinanceStationChange}
+      />
+    );
+  }
+
+  if (module.title === "Bank Reconciliation" || module.title === "M-Pesa Reconciliation") {
+    return (
+      <ReconciliationReadiness
+        module={module}
+        records={records}
+        stations={stations}
+        stationFilter={financeStationFilter}
+        onStationChange={onFinanceStationChange}
+      />
+    );
   }
 
   if (module.title === "Customer Statements") {
@@ -1962,13 +2198,16 @@ function ReadOnlyModuleWorkspace({
 
   return (
     <>
-      <div className="welcome-row page-title-row module-title-row">
+      <div className={`welcome-row page-title-row module-title-row${module.groupKey === "finance-accounting" ? " finance-report-title-row" : ""}`}>
         <div>
           <p className="eyebrow">{module.groupTitle} / {module.title}</p>
           <h1>{module.title}</h1>
           <p className="page-intro">{descriptionFor(module)}</p>
         </div>
-        {isSummaryPage && <button className="button button-outline" onClick={() => window.print()}><FileText size={15} /> Print</button>}
+        <div className="welcome-actions">
+          {module.groupKey === "finance-accounting" && <FinanceStationFilter stations={stations} value={financeStationFilter} onChange={onFinanceStationChange} />}
+          {isSummaryPage && <button className="button button-outline" onClick={() => window.print()}><FileText size={15} /> Print</button>}
+        </div>
       </div>
 
       {isDriverDirectory || isStationStaffDirectory ? (
@@ -2300,13 +2539,251 @@ function InventorySummary({
   );
 }
 
+function FinanceStationFilter({
+  stations,
+  value,
+  onChange,
+}: {
+  stations: KenyaStation[];
+  value: string;
+  onChange: (station: string) => void;
+}) {
+  return (
+    <label className="finance-station-scope">
+      <span>Station scope</span>
+      <SearchableSelect
+        className="filter-select"
+        hideLabel
+        label="Filter finance by station"
+        name="finance-station-scope"
+        onChange={onChange}
+        options={[
+          { value: "all", label: "All stations" },
+          ...stations.map((station) => ({ value: station.name, label: station.name })),
+        ]}
+        value={value}
+      />
+    </label>
+  );
+}
+
+function RevenueReportSummary({
+  module,
+  stations,
+  shipments,
+  records,
+  stationFilter,
+  onStationChange,
+}: {
+  module: ModuleEntry;
+  stations: KenyaStation[];
+  shipments: Shipment[];
+  records: ModuleRecord[];
+  stationFilter: string;
+  onStationChange: (station: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const revenueRows = paidShipmentRevenue(shipments, records);
+  const deliveredAndPaid = revenueRows.filter((row) => row.shipment.status === "Delivered");
+  const paidWaybills = new Set(revenueRows.map((row) => row.shipment.id));
+  const deliveredAwaitingPayment = shipments.filter((shipment) =>
+    shipment.status === "Delivered" && !paidWaybills.has(shipment.id),
+  ).length;
+  const matchingRows = revenueRows.filter(({ shipment, station }) =>
+    [
+      shipment.id,
+      shipment.sender,
+      shipment.recipient,
+      station,
+      shipment.service,
+      shipment.status,
+      shipment.paymentMethod ?? "",
+    ].join(" ").toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  const totalRevenue = revenueRows.reduce((total, row) => total + row.amount, 0);
+
+  function exportRows() {
+    const rows = [
+      ["Waybill", "Sender", "Recipient", "Station", "Shipment status", "Payment source", "Payment method", "Revenue (KES)"],
+      ...matchingRows.map(({ shipment, station, paymentSource, amount }) => [
+        shipment.id,
+        shipment.sender,
+        shipment.recipient,
+        station,
+        shipment.status,
+        paymentSource,
+        shipment.paymentMethod ?? "",
+        String(amount),
+      ]),
+    ];
+    const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
+    const href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = href;
+    link.download = `${module.key}-revenue.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+  }
+
+  return (
+    <>
+      <div className="welcome-row page-title-row module-title-row finance-report-title-row">
+        <div>
+          <p className="eyebrow">{module.groupTitle} / {module.title}</p>
+          <h1>{module.title}</h1>
+          <p className="page-intro">Recognized shipment revenue from paid waybills, with station-level reporting.</p>
+        </div>
+        <div className="welcome-actions">
+          <FinanceStationFilter stations={stations} value={stationFilter} onChange={onStationChange} />
+          <button className="button button-outline" onClick={() => window.print()}><FileText size={15} /> Print</button>
+          <button className="button button-outline" onClick={exportRows}><Download size={15} /> Export CSV</button>
+        </div>
+      </div>
+      <section className="metrics-grid">
+        <StatCard icon={ArrowUpDown} tone="green" tag="Settled shipments" label="Paid shipment revenue" value={formatKenyanCurrency(totalRevenue)} caption="Paid waybill charges in this station scope" href="#shipment-revenue-table" />
+        <StatCard icon={Package} tone="blue" tag="Settled shipments" label="Paid waybills" value={revenueRows.length} unit="shipments" caption="Manual payment marks or paid invoices" href="#shipment-revenue-table" />
+        <StatCard icon={ShieldCheck} tone="purple" tag="Delivery complete" label="Delivered and paid" value={deliveredAndPaid.length} unit="shipments" caption="Delivered waybills with settled payment" href="#shipment-revenue-table" />
+        <StatCard icon={Clock3} tone="orange" tag="Follow-up" label="Delivered, unpaid" value={deliveredAwaitingPayment} unit="shipments" caption="Delivered waybills not yet marked paid" href="#shipment-revenue-table" />
+      </section>
+      <section className="panel full-table-panel" id="shipment-revenue-table">
+        <div className="panel-heading">
+          <div>
+            <h2>Paid shipment revenue</h2>
+            <p>Station attribution uses the shipment destination, matching the finance ledger entry.</p>
+          </div>
+        </div>
+        <DataTable
+          ariaLabel="Paid shipment revenue report"
+          tableClassName="shipment-table module-record-table revenue-report-table"
+          toolbar={
+            <div className="table-toolbar">
+              <label className="search-field module-search">
+                <Search size={15} />
+                <input aria-label="Search revenue report" placeholder="Search waybill, customer or station..." value={query} onChange={(event) => setQuery(event.target.value)} />
+              </label>
+            </div>
+          }
+        >
+          <thead>
+            <tr><th>Waybill</th><th>Sender</th><th>Recipient</th><th>Station</th><th>Shipment status</th><th>Payment source</th><th>Method</th><th>Revenue</th></tr>
+          </thead>
+          <tbody>
+            {matchingRows.map(({ shipment, station, paymentSource, amount }) => (
+              <tr key={shipment.id}>
+                <td><strong>{shipment.id}</strong></td>
+                <td>{shipment.sender}</td>
+                <td>{shipment.recipient}</td>
+                <td>{station}</td>
+                <td>{shipment.status}</td>
+                <td>{paymentSource}</td>
+                <td>{shipment.paymentMethod || "—"}</td>
+                <td className="strong-cell">{formatKenyanCurrency(amount)}</td>
+              </tr>
+            ))}
+            {!matchingRows.length && (
+              <tr><td className="empty-row" colSpan={8}><TableEmptyState
+                icon={Package}
+                title={revenueRows.length ? "No revenue rows match this search" : "No paid shipment revenue yet"}
+                description={revenueRows.length
+                  ? "Try another waybill, customer or station."
+                  : "Waybills marked paid, or invoices settled by verified payments, will appear here."}
+              /></td></tr>
+            )}
+          </tbody>
+        </DataTable>
+      </section>
+      <p className="cashflow-disclaimer">“Manually recorded” payments are not provider-verified. Verified invoice payments are included only when the linked invoice is fully settled.</p>
+    </>
+  );
+}
+
+function FinancialOverviewSummary({
+  module,
+  stations,
+  shipments,
+  records,
+  entries,
+  stationFilter,
+  onStationChange,
+}: {
+  module: ModuleEntry;
+  stations: KenyaStation[];
+  shipments: Shipment[];
+  records: ModuleRecord[];
+  entries: CashflowEntry[];
+  stationFilter: string;
+  onStationChange: (station: string) => void;
+}) {
+  const revenueRows = paidShipmentRevenue(shipments, records);
+  const revenueByStation = Array.from(
+    revenueRows.reduce((totals, row) => {
+      const current = totals.get(row.station) ?? { count: 0, amount: 0 };
+      current.count += 1;
+      current.amount += row.amount;
+      totals.set(row.station, current);
+      return totals;
+    }, new Map<string, { count: number; amount: number }>()),
+    ([station, totals]) => ({ station, ...totals }),
+  ).sort((left, right) => right.amount - left.amount);
+  const deliveredAndPaid = revenueRows.filter((row) => row.shipment.status === "Delivered").length;
+  const recordedExpenses = entries
+    .filter((entry) => entry.type === "Expense")
+    .reduce((total, entry) => total + entry.amount, 0);
+  const totalRevenue = revenueRows.reduce((total, row) => total + row.amount, 0);
+
+  return (
+    <>
+      <div className="welcome-row page-title-row module-title-row finance-report-title-row">
+        <div>
+          <p className="eyebrow">{module.groupTitle} / {module.title}</p>
+          <h1>{module.title}</h1>
+          <p className="page-intro">Track settled shipment revenue and recorded operating expenses across the business.</p>
+        </div>
+        <div className="welcome-actions">
+          <FinanceStationFilter stations={stations} value={stationFilter} onChange={onStationChange} />
+          <button className="button button-outline" onClick={() => window.print()}><FileText size={15} /> Print</button>
+        </div>
+      </div>
+      <section className="metrics-grid">
+        <StatCard icon={ArrowUpDown} tone="green" tag="Revenue" label="Paid shipment revenue" value={formatKenyanCurrency(totalRevenue)} caption="Recognized from settled waybills" href="#finance-revenue-by-station" />
+        <StatCard icon={Package} tone="blue" tag="Revenue" label="Paid waybills" value={revenueRows.length} unit="shipments" caption="All paid shipments in scope" href="#finance-revenue-by-station" />
+        <StatCard icon={ShieldCheck} tone="purple" tag="Delivered" label="Delivered and paid" value={deliveredAndPaid} unit="shipments" caption="Completed, settled shipments" href="#finance-revenue-by-station" />
+        <StatCard icon={FileText} tone="orange" tag="Expenses" label="Recorded expenses" value={formatKenyanCurrency(recordedExpenses)} caption="Finance ledger entries in scope" href="#finance-revenue-by-station" />
+      </section>
+      <section className="panel full-table-panel" id="finance-revenue-by-station">
+        <div className="panel-heading">
+          <div><h2>Revenue by station</h2><p>Revenue follows the destination station recorded on the shipment.</p></div>
+        </div>
+        <DataTable ariaLabel="Shipment revenue by station" tableClassName="shipment-table module-record-table">
+          <thead><tr><th>#</th><th>Station</th><th>Paid waybills</th><th>Revenue</th></tr></thead>
+          <tbody>
+            {revenueByStation.map((row, index) => (
+              <tr key={row.station}><td>{index + 1}</td><td><strong>{row.station}</strong></td><td>{row.count}</td><td className="strong-cell">{formatKenyanCurrency(row.amount)}</td></tr>
+            ))}
+            {!revenueByStation.length && <tr><td className="empty-row" colSpan={4}><TableEmptyState icon={Package} title="No paid shipment revenue yet" description="Revenue will be summarized here when waybills are marked paid or invoices are fully settled." /></td></tr>}
+          </tbody>
+        </DataTable>
+      </section>
+      <p className="cashflow-disclaimer">Shipment revenue and ledger entries are reported separately. Manually recorded shipment payments are not provider-verified.</p>
+    </>
+  );
+}
+
 function FinancialReportSummary({
   module,
   entries,
+  stations,
+  stationFilter,
+  onStationChange,
   onNotify,
 }: {
   module: ModuleEntry;
   entries: CashflowEntry[];
+  stations: KenyaStation[];
+  stationFilter: string;
+  onStationChange: (station: string) => void;
   onNotify: (message: string) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -2359,13 +2836,14 @@ function FinancialReportSummary({
 
   return (
     <>
-      <div className="welcome-row page-title-row module-title-row">
+      <div className="welcome-row page-title-row module-title-row finance-report-title-row">
         <div>
           <p className="eyebrow">{module.groupTitle} / {module.title}</p>
           <h1>{module.title}</h1>
           <p className="page-intro">{descriptionFor(module)}</p>
         </div>
         <div className="toolbar-actions">
+          <FinanceStationFilter stations={stations} value={stationFilter} onChange={onStationChange} />
           <button className="button button-outline" onClick={() => window.print()}>
             <FileText size={15} /> Print
           </button>
@@ -2459,12 +2937,22 @@ function FinancialReportSummary({
 function CashflowSummary({
   module,
   entries,
+  stations,
+  stationFilter,
+  onStationChange,
+  canWrite,
+  onRecordCashflow,
 }: {
   module: ModuleEntry;
   entries: CashflowEntry[];
+  stations: KenyaStation[];
+  stationFilter: string;
+  onStationChange: (station: string) => void;
+  canWrite: boolean;
+  onRecordCashflow: (type: CashflowEntry["type"]) => void;
 }) {
   const [query, setQuery] = useState("");
-  const entryType = module.title;
+  const entryType: CashflowEntry["type"] = module.title === "Income" ? "Income" : "Expense";
   const moduleEntries = entries
     .filter((entry) => entry.type === entryType)
     .sort((left, right) => right.date.localeCompare(left.date));
@@ -2504,19 +2992,28 @@ function CashflowSummary({
 
   return (
     <>
-      <div className="welcome-row page-title-row module-title-row">
+      <div className="welcome-row page-title-row module-title-row finance-report-title-row">
         <div>
           <p className="eyebrow">{module.groupTitle} / {module.title}</p>
           <h1>{module.title}</h1>
           <p className="page-intro">{descriptionFor(module)}</p>
         </div>
         <div className="welcome-actions">
+          <FinanceStationFilter stations={stations} value={stationFilter} onChange={onStationChange} />
           <button className="button button-outline" onClick={() => window.print()}>
             <FileText size={15} /> Print
           </button>
           <button className="button button-outline" onClick={exportRows}>
             <Download size={15} /> Export CSV
           </button>
+          {canWrite && (
+            <button
+              className="button button-primary"
+              onClick={() => onRecordCashflow(entryType)}
+            >
+              <Plus size={15} /> {entryType === "Income" ? "Add income" : "Record expense"}
+            </button>
+          )}
         </div>
       </div>
 
@@ -2589,6 +3086,525 @@ function CashflowSummary({
           </tbody>
         </DataTable>
       </section>
+    </>
+  );
+}
+
+function financeRecordAmount(record: ModuleRecord) {
+  const amount = Number(record.amount || record.fields.amount || 0);
+  return Number.isFinite(amount) && amount > 0 ? amount : 0;
+}
+
+function financeRecordDate(record: ModuleRecord, field: string) {
+  const value = record.fields[field] || "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
+}
+
+function financeStationMatches(
+  station: string,
+  stationFilter: string,
+) {
+  return stationFilter === "all"
+    || !station
+    || station.toLowerCase() === "network-wide"
+    || station.toLowerCase() === stationFilter.toLowerCase();
+}
+
+function invoiceStation(invoice: ModuleRecord, shipments: Shipment[]) {
+  const waybill = invoice.fields.waybill?.trim().toUpperCase();
+  const shipment = waybill
+    ? shipments.find((item) => item.id.trim().toUpperCase() === waybill)
+    : undefined;
+  return shipment ? shipmentStationName(shipment) : recordStationName(invoice);
+}
+
+function AccountsReceivableSummary({
+  records,
+  shipments,
+  stations,
+  stationFilter,
+  onStationChange,
+}: {
+  records: ModuleRecord[];
+  shipments: Shipment[];
+  stations: KenyaStation[];
+  stationFilter: string;
+  onStationChange: (station: string) => void;
+}) {
+  const invoiceModuleKey = moduleByTitle.get("Invoices")?.key;
+  const paymentModuleKey = moduleByTitle.get("Payments")?.key;
+  const invoices = records.filter((record) =>
+    record.moduleKey === invoiceModuleKey
+    && !["draft", "cancelled", "void"].includes(record.status.toLowerCase())
+    && financeStationMatches(invoiceStation(record, shipments), stationFilter),
+  );
+  const verifiedPayments = records.filter((record) =>
+    record.moduleKey === paymentModuleKey
+    && record.status.toLowerCase() === "verified"
+    && record.fields.invoiceId,
+  );
+  const customers = new Map(records.map((record) => [record.id, record.name]));
+  const today = new Date().toISOString().slice(0, 10);
+  const rows = invoices.map((invoice) => {
+    const amount = financeRecordAmount(invoice);
+    const verifiedPaid = verifiedPayments
+      .filter((payment) => payment.fields.invoiceId === invoice.id)
+      .reduce((sum, payment) => sum + financeRecordAmount(payment), 0);
+    const paid = Math.min(amount, Math.max(
+      verifiedPaid,
+      invoice.status.toLowerCase() === "paid" ? amount : 0,
+    ));
+    const balance = Math.max(0, amount - paid);
+    const dueDate = financeRecordDate(invoice, "dueDate");
+    const overdue = balance > 0 && dueDate !== "" && dueDate < today;
+    return {
+      invoice,
+      amount,
+      paid,
+      balance,
+      dueDate,
+      overdue,
+      station: invoiceStation(invoice, shipments),
+    };
+  });
+  const outstanding = rows.reduce((sum, row) => sum + row.balance, 0);
+  const overdueBalance = rows
+    .filter((row) => row.overdue)
+    .reduce((sum, row) => sum + row.balance, 0);
+  const openCount = rows.filter((row) => row.balance > 0).length;
+
+  return (
+    <>
+      <div className="welcome-row page-title-row module-title-row finance-report-title-row">
+        <div>
+          <p className="eyebrow">Finance & Accounting / Accounts Receivable</p>
+          <h1>Accounts Receivable</h1>
+          <p className="page-intro">Outstanding issued customer invoices, net of verified or explicitly paid invoice amounts.</p>
+        </div>
+        <div className="toolbar-actions">
+          <FinanceStationFilter stations={stations} value={stationFilter} onChange={onStationChange} />
+          <button className="button button-outline" onClick={() => window.print()}>
+            <FileText size={15} /> Print
+          </button>
+        </div>
+      </div>
+      <section className="metrics-grid">
+        <StatCard icon={FileText} tone="blue" tag="Customer invoices" label="Issued invoices" value={rows.length} unit="invoices" caption="Draft and cancelled invoices excluded" href="#accounts-receivable-table" />
+        <StatCard icon={Clock3} tone="orange" tag="Open balance" label="Outstanding" value={formatKenyanCurrency(outstanding)} caption={`${openCount} invoices with a balance`} href="#accounts-receivable-table" />
+        <StatCard icon={ShieldCheck} tone="purple" tag="Past due" label="Overdue balance" value={formatKenyanCurrency(overdueBalance)} caption="Open invoices past their due date" href="#accounts-receivable-table" />
+      </section>
+      <section className="panel full-table-panel" id="accounts-receivable-table">
+        <div className="panel-heading">
+          <div>
+            <h2>Customer invoice balances</h2>
+            <p>Only payments marked Verified reduce an invoice balance; manually marked Paid invoices are identified by their invoice status.</p>
+          </div>
+        </div>
+        <DataTable ariaLabel="Accounts receivable invoice balances" tableClassName="shipment-table module-record-table">
+          <thead>
+            <tr><th>Invoice</th><th>Customer</th><th>Station</th><th>Due date</th><th>Invoice amount</th><th>Paid</th><th>Outstanding</th><th>Status</th></tr>
+          </thead>
+          <tbody>
+            {rows.map(({ invoice, amount, paid, balance, dueDate, overdue, station }) => (
+              <tr key={invoice.id}>
+                <td><strong>{invoice.name}</strong><span className="cell-caption">{invoice.reference || invoice.id}</span></td>
+                <td>{customers.get(invoice.fields.customerId) || invoice.fields.customer || "—"}</td>
+                <td>{station || "Network-wide"}</td>
+                <td>{dueDate || "—"}</td>
+                <td>{formatKenyanCurrency(amount)}</td>
+                <td>{formatKenyanCurrency(paid)}</td>
+                <td className="strong-cell">{formatKenyanCurrency(balance)}</td>
+                <td><StatusTag status={overdue ? "Overdue" : invoice.status} /></td>
+              </tr>
+            ))}
+            {!rows.length && (
+              <tr><td className="empty-row" colSpan={8}><TableEmptyState
+                icon={FileText}
+                title="No issued customer invoices"
+                description="Issued invoices linked to customer accounts will appear here. Draft and cancelled invoices are excluded."
+              /></td></tr>
+            )}
+          </tbody>
+        </DataTable>
+      </section>
+    </>
+  );
+}
+
+function AccountsPayableSummary({
+  records,
+  stations,
+  stationFilter,
+  onStationChange,
+}: {
+  records: ModuleRecord[];
+  stations: KenyaStation[];
+  stationFilter: string;
+  onStationChange: (station: string) => void;
+}) {
+  const invoiceModuleKey = moduleByTitle.get("Supplier Invoices")?.key;
+  const paymentModuleKey = moduleByTitle.get("Supplier Payments")?.key;
+  const invoices = records.filter((record) =>
+    record.moduleKey === invoiceModuleKey
+    && !["draft", "cancelled", "void"].includes(record.status.toLowerCase())
+    && financeStationMatches(recordStationName(record), stationFilter),
+  );
+  const paidPayments = records.filter((record) =>
+    record.moduleKey === paymentModuleKey
+    && record.status.toLowerCase() === "paid"
+    && record.fields.invoiceId,
+  );
+  const suppliers = new Map(records.map((record) => [record.id, record.name]));
+  const today = new Date().toISOString().slice(0, 10);
+  const rows = invoices.map((invoice) => {
+    const amount = financeRecordAmount(invoice);
+    const paid = Math.min(
+      amount,
+      paidPayments
+        .filter((payment) => payment.fields.invoiceId === invoice.id)
+        .reduce((sum, payment) => sum + financeRecordAmount(payment), 0),
+    );
+    const balance = Math.max(0, amount - paid);
+    const dueDate = financeRecordDate(invoice, "dueDate");
+    const overdue = balance > 0 && dueDate !== "" && dueDate < today;
+    return { invoice, amount, paid, balance, dueDate, overdue };
+  });
+  const outstanding = rows.reduce((sum, row) => sum + row.balance, 0);
+  const overdueBalance = rows
+    .filter((row) => row.overdue)
+    .reduce((sum, row) => sum + row.balance, 0);
+  const openCount = rows.filter((row) => row.balance > 0).length;
+
+  return (
+    <>
+      <div className="welcome-row page-title-row module-title-row finance-report-title-row">
+        <div>
+          <p className="eyebrow">Finance & Accounting / Accounts Payable</p>
+          <h1>Accounts Payable</h1>
+          <p className="page-intro">Supplier invoice balances after payments recorded as Paid.</p>
+        </div>
+        <div className="toolbar-actions">
+          <FinanceStationFilter stations={stations} value={stationFilter} onChange={onStationChange} />
+          <button className="button button-outline" onClick={() => window.print()}>
+            <FileText size={15} /> Print
+          </button>
+        </div>
+      </div>
+      <section className="metrics-grid">
+        <StatCard icon={FileText} tone="blue" tag="Supplier invoices" label="Invoices" value={rows.length} unit="invoices" caption="Draft and cancelled invoices excluded" href="#accounts-payable-table" />
+        <StatCard icon={Clock3} tone="orange" tag="Payable balance" label="Outstanding" value={formatKenyanCurrency(outstanding)} caption={`${openCount} invoices with a balance`} href="#accounts-payable-table" />
+        <StatCard icon={ShieldCheck} tone="purple" tag="Past due" label="Overdue balance" value={formatKenyanCurrency(overdueBalance)} caption="Open supplier invoices past due" href="#accounts-payable-table" />
+      </section>
+      <section className="panel full-table-panel" id="accounts-payable-table">
+        <div className="panel-heading">
+          <div>
+            <h2>Supplier invoice balances</h2>
+            <p>Only supplier payments marked Paid are deducted. This is an operational payable view, not a reconciled ledger.</p>
+          </div>
+        </div>
+        <DataTable ariaLabel="Accounts payable supplier invoice balances" tableClassName="shipment-table module-record-table">
+          <thead>
+            <tr><th>Supplier invoice</th><th>Supplier</th><th>Station</th><th>Due date</th><th>Invoice amount</th><th>Paid</th><th>Outstanding</th><th>Status</th></tr>
+          </thead>
+          <tbody>
+            {rows.map(({ invoice, amount, paid, balance, dueDate, overdue }) => (
+              <tr key={invoice.id}>
+                <td><strong>{invoice.name}</strong><span className="cell-caption">{invoice.reference || invoice.id}</span></td>
+                <td>{suppliers.get(invoice.fields.supplierId) || "—"}</td>
+                <td>{recordStationName(invoice) || "Network-wide"}</td>
+                <td>{dueDate || "—"}</td>
+                <td>{formatKenyanCurrency(amount)}</td>
+                <td>{formatKenyanCurrency(paid)}</td>
+                <td className="strong-cell">{formatKenyanCurrency(balance)}</td>
+                <td><StatusTag status={overdue ? "Overdue" : invoice.status} /></td>
+              </tr>
+            ))}
+            {!rows.length && (
+              <tr><td className="empty-row" colSpan={8}><TableEmptyState
+                icon={FileText}
+                title="No supplier invoices"
+                description="Approved supplier invoices will appear here with payment totals and remaining balances."
+              /></td></tr>
+            )}
+          </tbody>
+        </DataTable>
+      </section>
+    </>
+  );
+}
+
+function GeneralLedgerSummary({
+  records,
+  entries,
+  stations,
+  stationFilter,
+  onStationChange,
+}: {
+  records: ModuleRecord[];
+  entries: CashflowEntry[];
+  stations: KenyaStation[];
+  stationFilter: string;
+  onStationChange: (station: string) => void;
+}) {
+  const journalModuleKey = moduleByTitle.get("Journal Entries")?.key;
+  const journalDrafts = records.filter((record) =>
+    record.moduleKey === journalModuleKey
+    && record.status.toLowerCase() === "draft"
+    && (stationFilter === "all" || recordMatchesStationScope(record, stationFilter)),
+  );
+  const income = entries
+    .filter((entry) => entry.type === "Income")
+    .reduce((sum, entry) => sum + entry.amount, 0);
+  const expenses = entries
+    .filter((entry) => entry.type === "Expense")
+    .reduce((sum, entry) => sum + entry.amount, 0);
+
+  return (
+    <>
+      <div className="welcome-row page-title-row module-title-row finance-report-title-row">
+        <div>
+          <p className="eyebrow">Finance & Accounting / General Ledger</p>
+          <h1>General Ledger</h1>
+          <p className="page-intro">Review recorded cashflow entries and unposted journal drafts. Account balances are not available in this view.</p>
+        </div>
+        <div className="toolbar-actions">
+          <FinanceStationFilter stations={stations} value={stationFilter} onChange={onStationChange} />
+          <button className="button button-outline" onClick={() => window.print()}><FileText size={15} /> Print</button>
+        </div>
+      </div>
+      <section className="metrics-grid">
+        <StatCard icon={FileText} tone="blue" tag="Recorded" label="Cashflow entries" value={entries.length} unit="entries" caption="Income and expenses recorded in the tenant ledger" href="#general-ledger-entries" />
+        <StatCard icon={ShieldCheck} tone="green" tag="Income" label="Recorded income" value={formatKenyanCurrency(income)} caption="Cashflow entries only; not accrual accounting" href="#general-ledger-entries" />
+        <StatCard icon={Clock3} tone="orange" tag="Drafts" label="Unposted journals" value={journalDrafts.length} unit="drafts" caption="Journal drafts are excluded from ledger totals" href="#journal-drafts" />
+      </section>
+      <section className="panel full-table-panel" id="general-ledger-entries">
+        <div className="panel-heading">
+          <div><h2>Recorded finance entries</h2><p>These operational entries are not balanced journal lines or account-level balances.</p></div>
+        </div>
+        <DataTable ariaLabel="General ledger cashflow entries" tableClassName="shipment-table module-record-table">
+          <thead><tr><th>Date</th><th>Entry type</th><th>Category</th><th>Station</th><th>Reference</th><th>Description</th><th>Debit</th><th>Credit</th></tr></thead>
+          <tbody>
+            {entries.map((entry) => (
+              <tr key={entry.id}>
+                <td>{entry.date}</td>
+                <td>{entry.type}</td>
+                <td>{entry.category}</td>
+                <td>{entry.station}</td>
+                <td>{entry.reference || "—"}</td>
+                <td>{entry.description}</td>
+                <td>{entry.type === "Expense" ? formatKenyanCurrency(entry.amount) : "—"}</td>
+                <td>{entry.type === "Income" ? formatKenyanCurrency(entry.amount) : "—"}</td>
+              </tr>
+            ))}
+            {!entries.length && (
+              <tr><td className="empty-row" colSpan={8}><TableEmptyState
+                icon={FileText}
+                title="No recorded finance entries"
+                description="Income and expense activity will appear here after it is recorded."
+              /></td></tr>
+            )}
+          </tbody>
+        </DataTable>
+      </section>
+      <section className="panel full-table-panel" id="journal-drafts">
+        <div className="panel-heading">
+          <div><h2>Journal drafts</h2><p>Drafts are review notes and do not post to the ledger.</p></div>
+        </div>
+        <DataTable ariaLabel="Unposted journal drafts" tableClassName="shipment-table module-record-table">
+          <thead><tr><th>Journal</th><th>Reference</th><th>Prepared by</th><th>Debit total</th><th>Credit total</th><th>Status</th></tr></thead>
+          <tbody>
+            {journalDrafts.map((record) => (
+              <tr key={record.id}>
+                <td><strong>{record.name}</strong></td>
+                <td>{record.reference || "—"}</td>
+                <td>{record.owner || "—"}</td>
+                <td>{formatKenyanCurrency(Number(record.fields.debit) || 0)}</td>
+                <td>{formatKenyanCurrency(Number(record.fields.credit) || 0)}</td>
+                <td><StatusTag status={record.status} /></td>
+              </tr>
+            ))}
+            {!journalDrafts.length && (
+              <tr><td className="empty-row" colSpan={6}><TableEmptyState
+                icon={Clock3}
+                title="No journal drafts"
+                description="Draft journals will appear here. Posting and approval are not yet available."
+              /></td></tr>
+            )}
+          </tbody>
+        </DataTable>
+      </section>
+      <p className="cashflow-disclaimer">The tenant currently stores cashflow entries and journal drafts, but has no posted double-entry journal lines. Do not use this view as a trial balance or statutory ledger.</p>
+      <strong className="sr-only">Recorded expenses: {formatKenyanCurrency(expenses)}</strong>
+    </>
+  );
+}
+
+function FinancialStatementsSummary({
+  entries,
+  stations,
+  stationFilter,
+  onStationChange,
+}: {
+  entries: CashflowEntry[];
+  stations: KenyaStation[];
+  stationFilter: string;
+  onStationChange: (station: string) => void;
+}) {
+  const today = new Date().toISOString().slice(0, 10);
+  const [startDate, setStartDate] = useState(`${today.slice(0, 4)}-01-01`);
+  const [endDate, setEndDate] = useState(today);
+  const periodError = startDate > endDate ? "The start date must be on or before the end date." : "";
+  const periodEntries = periodError
+    ? []
+    : entries.filter((entry) => entry.date >= startDate && entry.date <= endDate);
+  const totalsByCategory = Array.from(
+    periodEntries.reduce((totals, entry) => {
+      const current = totals.get(entry.category) ?? { income: 0, expenses: 0 };
+      if (entry.type === "Income") current.income += entry.amount;
+      else current.expenses += entry.amount;
+      totals.set(entry.category, current);
+      return totals;
+    }, new Map<string, { income: number; expenses: number }>()),
+  ).sort(([left], [right]) => left.localeCompare(right));
+  const totalIncome = periodEntries
+    .filter((entry) => entry.type === "Income")
+    .reduce((sum, entry) => sum + entry.amount, 0);
+  const totalExpenses = periodEntries
+    .filter((entry) => entry.type === "Expense")
+    .reduce((sum, entry) => sum + entry.amount, 0);
+
+  return (
+    <>
+      <div className="welcome-row page-title-row module-title-row finance-report-title-row finance-statement-header">
+        <div>
+          <p className="eyebrow">Finance & Accounting / Financial Statements</p>
+          <h1>Financial Statements</h1>
+          <p className="page-intro">A period-filtered summary of recorded income and expenses, not a balance sheet or statutory accounts.</p>
+        </div>
+        <div className="toolbar-actions">
+          <FinanceStationFilter stations={stations} value={stationFilter} onChange={onStationChange} />
+          <button className="button button-outline" onClick={() => window.print()}><FileText size={15} /> Print</button>
+        </div>
+      </div>
+      <section className="panel full-table-panel finance-statement-filter-panel">
+        <div className="table-toolbar finance-statement-filters">
+          <label>From<input type="date" aria-label="Statement period start" value={startDate} onChange={(event) => setStartDate(event.target.value)} /></label>
+          <label>To<input type="date" aria-label="Statement period end" value={endDate} onChange={(event) => setEndDate(event.target.value)} /></label>
+        </div>
+        {periodError && <p className="form-message form-message-error" role="alert">{periodError}</p>}
+      </section>
+      <section className="metrics-grid finance-statement-metrics">
+        <StatCard icon={ArrowRight} tone="green" tag="Recorded" label="Income" value={formatKenyanCurrency(totalIncome)} caption={`${periodEntries.filter((entry) => entry.type === "Income").length} entries in selected period`} href="#financial-statement-categories" />
+        <StatCard icon={Clock3} tone="orange" tag="Recorded" label="Expenses" value={formatKenyanCurrency(totalExpenses)} caption={`${periodEntries.filter((entry) => entry.type === "Expense").length} entries in selected period`} href="#financial-statement-categories" />
+        <StatCard icon={ShieldCheck} tone="purple" tag="Net" label="Net cashflow" value={formatKenyanCurrency(totalIncome - totalExpenses)} caption="Recorded income less recorded expenses" href="#financial-statement-categories" />
+      </section>
+      <section className="panel full-table-panel" id="financial-statement-categories">
+        <div className="panel-heading">
+          <div><h2>Cashflow by category</h2><p>{startDate} to {endDate} · KES</p></div>
+        </div>
+        <DataTable ariaLabel="Recorded cashflow statement by category" tableClassName="shipment-table module-record-table">
+          <thead><tr><th>Category</th><th>Income</th><th>Expenses</th><th>Net</th></tr></thead>
+          <tbody>
+            {totalsByCategory.map(([category, totals]) => (
+              <tr key={category}>
+                <td><strong>{category}</strong></td>
+                <td>{formatKenyanCurrency(totals.income)}</td>
+                <td>{formatKenyanCurrency(totals.expenses)}</td>
+                <td className="strong-cell">{formatKenyanCurrency(totals.income - totals.expenses)}</td>
+              </tr>
+            ))}
+            {!totalsByCategory.length && !periodError && (
+              <tr><td className="empty-row" colSpan={4}><TableEmptyState
+                icon={FileText}
+                title="No activity in this period"
+                description="Recorded income and expense entries in the selected station and date range will appear here."
+              /></td></tr>
+            )}
+          </tbody>
+        </DataTable>
+      </section>
+      <p className="cashflow-disclaimer">This operational cashflow summary excludes invoices not yet paid, supplier accruals, depreciation, tax adjustments and unposted journals. It is not a complete or audited financial statement.</p>
+    </>
+  );
+}
+
+function ReconciliationReadiness({
+  module,
+  records,
+  stations,
+  stationFilter,
+  onStationChange,
+}: {
+  module: ModuleEntry;
+  records: ModuleRecord[];
+  stations: KenyaStation[];
+  stationFilter: string;
+  onStationChange: (station: string) => void;
+}) {
+  const isMpesa = module.title === "M-Pesa Reconciliation";
+  const accountTitle = isMpesa ? "M-Pesa Accounts" : "Bank Accounts";
+  const accountKey = moduleByTitle.get(accountTitle)?.key;
+  const paymentKey = moduleByTitle.get("Payments")?.key;
+  const accounts = records.filter((record) =>
+    record.moduleKey === accountKey
+    && record.status.toLowerCase() === "active"
+    && financeStationMatches(recordStationName(record), stationFilter),
+  );
+  const pendingPayments = records.filter((record) => (
+    record.moduleKey === paymentKey
+    && record.status.toLowerCase() === "recorded — unverified"
+    && (isMpesa
+      ? record.fields.paymentMethod?.toLowerCase() === "m-pesa"
+      : record.fields.paymentMethod?.toLowerCase() === "bank transfer")
+  ));
+
+  return (
+    <>
+      <div className="welcome-row page-title-row module-title-row finance-report-title-row">
+        <div>
+          <p className="eyebrow">Finance & Accounting / {module.title}</p>
+          <h1>{module.title}</h1>
+          <p className="page-intro">Review account setup and unverified payments before statement reconciliation.</p>
+        </div>
+        <div className="toolbar-actions">
+          <FinanceStationFilter stations={stations} value={stationFilter} onChange={onStationChange} />
+          <button className="button button-outline" onClick={() => window.print()}><FileText size={15} /> Print</button>
+        </div>
+      </div>
+      <section className="metrics-grid">
+        <StatCard icon={Building2} tone="blue" tag="Setup" label={`Active ${isMpesa ? "M-Pesa" : "bank"} accounts`} value={accounts.length} unit="accounts" caption="Configured account references" href="#reconciliation-readiness" />
+        <StatCard icon={Clock3} tone="orange" tag="Review" label="Unverified payments" value={pendingPayments.length} unit="payments" caption="Awaiting provider or statement verification" href="#reconciliation-readiness" />
+        <StatCard icon={ShieldCheck} tone="purple" tag="Process" label="Statement import" value="Not available" caption="No statement-import or match workflow is configured" href="#reconciliation-readiness" />
+      </section>
+      <section className="panel full-table-panel" id="reconciliation-readiness">
+        <div className="panel-heading">
+          <div>
+            <h2>Reconciliation prerequisites</h2>
+            <p>Active account references are not live bank connections. This workspace has no statement import, matching, or reconciliation posting action.</p>
+          </div>
+        </div>
+        <DataTable ariaLabel={`${module.title} account references`} tableClassName="shipment-table module-record-table">
+          <thead><tr><th>Account</th><th>Reference</th><th>Station</th><th>Status</th></tr></thead>
+          <tbody>
+            {accounts.map((account) => (
+              <tr key={account.id}>
+                <td><strong>{account.name}</strong>{!isMpesa && <span className="cell-caption">{account.fields.bankName || ""}</span>}</td>
+                <td>{isMpesa ? account.reference : `•••• ${account.reference.slice(-4)}`}</td>
+                <td>{recordStationName(account) || "Network-wide"}</td>
+                <td><StatusTag status={account.status} /></td>
+              </tr>
+            ))}
+            {!accounts.length && (
+              <tr><td className="empty-row" colSpan={4}><TableEmptyState
+                icon={Building2}
+                title={`No active ${isMpesa ? "M-Pesa" : "bank"} account references`}
+                description={`Add an account reference in Finance → ${accountTitle} before configuring reconciliation.`}
+              /></td></tr>
+            )}
+          </tbody>
+        </DataTable>
+      </section>
+      <p className="cashflow-disclaimer">Unverified payments are shown for follow-up only; they are not reconciled or treated as provider-confirmed settlements.</p>
     </>
   );
 }
@@ -3029,7 +4045,9 @@ function descriptionFor(module: ModuleEntry) {
     "Sales Overview":
       "Review quotations, invoices, payments and customer billing activity.",
     "Financial Overview":
-      "Review recorded income and operating expenses. Shipment charges are not confirmed financial income.",
+      "Review settled shipment revenue and recorded operating expenses across all stations or one station.",
+    "Revenue Reports":
+      "Review paid shipment revenue by station, waybill and payment source.",
     "General Ledger":
       "Review accounting activity recorded in journal drafts and finance workflows.",
     Income:
@@ -3246,6 +4264,7 @@ function RecordForm({
   relatedRecords,
   shipments,
   stations,
+  defaultStationName,
   isSubmitting,
   error,
   onClose,
@@ -3261,6 +4280,7 @@ function RecordForm({
   relatedRecords: ModuleRecord[];
   shipments: Shipment[];
   stations: KenyaStation[];
+  defaultStationName?: string;
   isSubmitting: boolean;
   error: string;
   onClose: () => void;
@@ -3538,7 +4558,7 @@ function RecordForm({
                     : field.key === "owner"
                       ? record?.owner
                       : field.key === "location"
-                        ? record?.location
+                        ? (record ? record.location : defaultStationName)
                         : field.key === "status"
                           ? record?.status
                           : field.key === "notes"

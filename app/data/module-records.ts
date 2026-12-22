@@ -502,7 +502,7 @@ export function getRecordFields(module: ModuleEntry): ModuleFormField[] {
       { key: "reference", label: "Supplier invoice number", required: true, type: "text" },
       { key: "amount", label: "Invoice amount (KES)", required: true, type: "number" },
       { key: "dueDate", label: "Payment due date", required: true, type: "date" },
-      { key: "status", label: "Invoice status", required: true, type: "select", options: ["Received", "Pending approval", "Approved", "Paid", "Disputed"] },
+      { key: "status", label: "Invoice status", required: true, type: "select", options: ["Received", "Pending approval", "Approved", "Partially paid", "Paid", "Disputed"] },
     ],
     "Supplier Payments": [
       { key: "name", label: "Payment description", required: true, type: "text" },

@@ -2162,6 +2162,7 @@ export default function NenoApp({
         onUpdate={(record) => saveModuleRecord(record, "PATCH")}
         onDelete={deleteModuleRecord}
         onCreateInvoiceFromQuotation={createInvoiceFromQuotation}
+        onRecordCashflow={(type) => { setCashflowType(type); setModal("cashflow"); }}
         onInviteDriver={inviteDriver}
         onManifestAction={updateManifest}
         onNotify={setToast}

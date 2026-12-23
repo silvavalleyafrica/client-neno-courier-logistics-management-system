@@ -13,7 +13,11 @@ import type {
 } from "../data/operations";
 import type { Notice } from "./workspace-types";
 import { hasTenantPermission, type TenantStationAssignment } from "./tenant-api";
-import { hasResourceAction } from "./tenant-permissions";
+import {
+  hasResourceAction,
+  isStationLevelUser,
+  tenantResourceActionsForScope,
+} from "./tenant-permissions";
 import type { AuthenticatedUser } from "./auth";
 import type { Pool } from "pg";
 import { getMasterDatabase } from "./database";
@@ -590,17 +594,28 @@ export async function loadTenantWorkspace(
   }
 
   const canView = (title: string) => {
-    if (user.permissionMap === null) return true;
     const key = moduleByTitle.get(title)?.key;
-    return key ? hasResourceAction(user, key, "view") === true : false;
+    if (!key) return false;
+    if (user.permissionMap === null) {
+      return isStationLevelUser(user)
+        ? tenantResourceActionsForScope(key, true).includes("view")
+        : true;
+    }
+    return hasResourceAction(user, key, "view") === true;
   };
   const canViewFinance = (entry: CashflowEntry) =>
     canView(entry.type === "Income" ? "Income" : "Expenses")
     || canView("Financial Overview");
   return {
-    stations: driverScoped || !canView("All Stations") ? [] : stations,
+    stations: driverScoped
+      || (!canView("All Stations") && !canView("Station Overview"))
+      ? []
+      : stations,
     shipments: driverScoped || !canView("Shipments & Consignments") ? [] : shipments,
-    notices: driverScoped || !canView("Notification Settings") ? [] : notices,
+    notices: driverScoped
+      || (!isStationLevelUser(user) && !canView("Notification Settings"))
+      ? []
+      : notices,
     moduleRecords: driverScoped ? [] : moduleRecords.filter((record) =>
       canView(moduleByKey.get(record.moduleKey)?.title ?? "")),
     inventoryStockLevels: driverScoped || !canView("Station Stock") ? [] : inventoryStockLevels,

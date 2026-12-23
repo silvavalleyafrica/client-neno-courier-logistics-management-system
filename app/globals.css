@@ -12465,7 +12465,9 @@ body {
   width: min(740px, 100%);
 }
 .modal-shell.employee-record-modal {
-  width: min(700px, 100%);
+  width: min(1440px, calc(100vw - 48px));
+  max-width: none;
+  max-height: min(94vh, 960px);
 }
 .employee-record-modal .modal-shell-header {
   padding: 24px 24px 16px;
@@ -12476,18 +12478,29 @@ body {
 .employee-record-form {
   width: 100%;
 }
+.employee-form-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  min-width: 0;
+  padding: 0 24px 20px;
+}
+.employee-form-layout-with-permissions {
+  grid-template-columns: minmax(0, 1.15fr) minmax(380px, 0.85fr);
+}
 .employee-form-scroll {
   min-height: 0;
+  min-width: 0;
 }
 .employee-form-scroll .module-form-grid {
   max-height: none;
   overflow: visible;
-  padding: 2px 24px 20px;
+  padding: 2px 0 20px;
 }
 .employee-form-scroll .form-message-error,
 .employee-form-scroll .form-error {
-  margin-right: 24px;
-  margin-left: 24px;
+  margin-right: 0;
+  margin-left: 0;
 }
 .employee-record-footer {
   padding: 14px 24px 22px;
@@ -12582,8 +12595,12 @@ body {
 }
 .employee-resource-permissions {
   display: grid;
+  align-content: start;
   gap: 10px;
-  margin: 0 24px 20px;
+  min-width: 0;
+  max-height: min(72vh, 720px);
+  margin: 0;
+  overflow-y: auto;
   padding: 16px;
   border: 1px solid #dce5ef;
   border-radius: 12px;
@@ -12599,6 +12616,38 @@ body {
   color: #69788f;
   font-size: 12px;
   line-height: 1.45;
+}
+.employee-resource-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  height: 40px;
+  padding: 0 10px;
+  border: 1px solid #d6e0ec;
+  border-radius: 9px;
+  background: #fff;
+  color: #718198;
+}
+.employee-resource-search:focus-within {
+  border-color: #7aa5ed;
+  box-shadow: 0 0 0 3px rgb(37 99 235 / 10%);
+}
+.employee-resource-search input {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #233149;
+  font: inherit;
+  font-size: 12px;
+}
+.employee-resource-search-count,
+.employee-resource-permissions .employee-resource-empty {
+  color: #718198;
+  font-size: 11px;
 }
 .employee-resource-permissions details {
   border-top: 1px solid #e1e8f0;
@@ -12940,6 +12989,11 @@ body {
 .modal-shell-content.record-detail-shell-body {
   padding: 2px 20px 28px;
 }
+@media (max-width: 1000px) {
+  .employee-form-layout-with-permissions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 @media (max-width: 560px) {
   .modal-backdrop {
     padding: 10px;
@@ -12953,10 +13007,17 @@ body {
   .employee-record-modal .modal-shell-header {
     padding: 20px 18px 14px;
   }
+  .modal-shell.employee-record-modal {
+    width: 100%;
+    max-height: calc(100dvh - 20px);
+  }
+  .employee-form-layout {
+    gap: 16px;
+    padding: 0 18px 18px;
+  }
   .employee-form-scroll .module-form-grid {
     grid-template-columns: 1fr;
-    padding-right: 18px;
-    padding-left: 18px;
+    padding: 2px 0 16px;
   }
   .employee-form-scroll .full-field {
     grid-column: auto;
@@ -12968,6 +13029,10 @@ body {
   }
   .employee-record-footer {
     padding: 12px 18px 16px;
+  }
+  .employee-resource-permissions {
+    max-height: 62vh;
+    padding: 13px;
   }
   .employee-detail-drawer {
     padding: 0;

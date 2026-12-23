@@ -68,6 +68,10 @@ import {
   modules,
   slugForModule,
 } from "../data/module-catalog";
+import {
+  isStationLevelUser,
+  tenantResourceActionsForScope,
+} from "../lib/tenant-permissions";
 import { ModuleRecord, type InventoryStockLevel } from "../data/module-records";
 import { parseCsv } from "../data/csv";
 import ShipmentCreateModal, { SearchableSelect } from "./shipment-create-modal";
@@ -591,7 +595,6 @@ export default function NenoApp({
           viewer: "Auditor",
         }[user.tenantRole] ?? "Operations Officer");
   const isSuperAdmin = user.systemRole === "super_admin";
-  const isTenantAdmin = user.tenantRole === "tenant_owner" || user.tenantRole === "admin";
   const canManageTenantAccess = isSuperAdmin
     || user.tenantRole === "tenant_owner"
     || (user.tenantRole === "admin" && user.stationScope !== "station" && !user.stationId);
@@ -1200,7 +1203,7 @@ export default function NenoApp({
     };
   }, [shipments]);
   const isStationAgent = user.tenantRole === "station_agent";
-  const isStationScoped = isStationAgent || user.stationScope === "station";
+  const isStationScoped = isStationLevelUser(user);
   const stationMetrics = useMemo(
     () =>
       stations
@@ -1262,29 +1265,38 @@ export default function NenoApp({
             1000,
         ) / 10
       : 0;
-  const hasModuleAction = (title: string, actions: readonly ("create" | "update" | "delete")[]) => {
+  const hasModulePermission = (title: string, action: "view" | "create" | "update" | "delete") => {
     const module = moduleByTitle.get(title);
     if (!module) return false;
-    if (isSuperAdmin || isTenantAdmin) return true;
-    if (user.permissionMap !== null) {
-      return actions.some((action) => user.permissionMap?.[module.key]?.includes(action));
+    if (isSuperAdmin) return true;
+    const stationLevel = isStationLevelUser(user);
+    if (stationLevel && !tenantResourceActionsForScope(module.key, true).includes(action)) {
+      return false;
     }
-    return (defaultRoleWritePermissions[activeRole] ?? []).includes(module.groupKey);
+    if (user.tenantRole === "admin" && stationLevel) return true;
+    if (user.tenantRole === "tenant_owner" || (user.tenantRole === "admin" && !stationLevel)) {
+      return true;
+    }
+    if (user.permissionMap !== null) {
+      return user.permissionMap[module.key]?.includes(action) ?? false;
+    }
+    const roleGroups = action === "view"
+      ? defaultRolePermissions[activeRole] ?? []
+      : defaultRoleWritePermissions[activeRole] ?? [];
+    return roleGroups.includes(module.groupKey);
   };
+  const hasModuleAction = (title: string, actions: readonly ("create" | "update" | "delete")[]) =>
+    actions.some((action) => hasModulePermission(title, action));
   const hasModuleWriteAccess = (title: string) =>
     hasModuleAction(title, ["create", "update", "delete"]);
-  const canWriteStations =
-    (user.permissionMap !== null || !isStationAgent)
-    && [
-      "All Stations",
-      "Station Overview",
-      "Station Staff",
-      "Station Cashbook",
-      "Station Expenses",
-      "Station Inventory",
-      "Station Reconciliation",
-      "Station Performance",
-    ].some(hasModuleWriteAccess);
+  const renderPermissionDenied = (message: string) => (
+    <section className="panel permission-denied">
+      <ShieldCheck size={24} />
+      <h1>Access not granted</h1>
+      <p>{message}</p>
+    </section>
+  );
+  const canWriteStations = hasModuleAction("All Stations", ["create", "update", "delete"]);
   const canCreateShipment =
     hasModuleAction("Shipments & Consignments", ["create"]) &&
     (!isStationScoped || (workspaceLoaded && currentStation !== null));
@@ -3990,10 +4002,10 @@ export default function NenoApp({
 
   function renderRolesPermissions() {
     const assignedRoleLabel = tenantRoleLabel(user.tenantRole, user.stationScope, user.stationId);
-    const permittedGroups = isSuperAdmin || isTenantAdmin
+    const permittedGroups = isSuperAdmin || canManageTenantAccess
       ? moduleGroups.map((group) => group.key)
       : (defaultRolePermissions[activeRole] ?? []);
-    const writableGroups = isSuperAdmin || isTenantAdmin
+    const writableGroups = isSuperAdmin || canManageTenantAccess
       ? moduleGroups.map((group) => group.key)
       : (defaultRoleWritePermissions[activeRole] ?? []);
     const hasCustomPermissions = user.permissionMap !== null;
@@ -4684,53 +4696,63 @@ export default function NenoApp({
       );
     }
     if ((activePage === "Overview" || activePage === "Command Centre")
-      && user.permissionMap !== null
-      && !(user.permissionMap["command-centre"]?.includes("view") ?? false)) {
-      return (
-        <section className="panel permission-denied">
-          <ShieldCheck size={24} />
-          <h1>Workspace access is limited</h1>
-          <p>
-            This account has no Command Centre access. Ask an organization administrator to configure your resource permissions.
-          </p>
-        </section>
+      && !hasModulePermission("Command Centre", "view")) {
+      return renderPermissionDenied(
+        "This account has no Command Centre access. Ask an organization administrator to configure your resource permissions.",
       );
     }
     if (activePage === "Overview" || activePage === "Command Centre")
       return renderOverview();
-    if (activePage === "Shipments" || activePage === "Shipments & Consignments")
-      return renderShipments();
+    if (activePage === "Shipments" || activePage === "Shipments & Consignments") {
+      return hasModulePermission("Shipments & Consignments", "view")
+        ? renderShipments()
+        : renderPermissionDenied("Ask an organization administrator to grant shipment access.");
+    }
     if (
       ["Pickup stations", "All Stations", "Station Overview"].includes(
         activePage,
       )
-    )
-      return renderStations();
+    ) {
+      const stationResource = activePage === "Station Overview" ? "Station Overview" : "All Stations";
+      return hasModulePermission(stationResource, "view")
+        ? renderStations()
+        : renderPermissionDenied("Ask an organization administrator to grant station access.");
+    }
     if (
       activePage === "Track shipment" ||
       activePage === "Public Shipment Tracking"
-    )
-      return renderTracking();
-    if (activePage === "Analytics" || activePage === "Business Intelligence")
-      return renderAnalytics();
-    if (activePage === "Notifications") return renderNotifications();
+    ) {
+      return hasModulePermission("Public Shipment Tracking", "view")
+        ? renderTracking()
+        : renderPermissionDenied("Ask an organization administrator to grant tracking access.");
+    }
+    if (activePage === "Analytics" || activePage === "Business Intelligence") {
+      return hasModulePermission("Business Intelligence", "view")
+        ? renderAnalytics()
+        : renderPermissionDenied("Ask an organization administrator to grant analytics access.");
+    }
+    if (activePage === "Notifications") {
+      return isStationLevelUser(user) || hasModulePermission("Notification Settings", "view")
+        ? renderNotifications()
+        : renderPermissionDenied("Ask an organization administrator to configure notification access.");
+    }
     if (activePage === "Settings") return renderSettings();
-    if (activePage === "Support tickets")
-      return <TenantSupportTickets tenantName={user.tenantName} />;
-    if (activePage === "Roles & Permissions") return renderRolesPermissions();
+    if (activePage === "Support tickets") {
+      return hasModulePermission("Complaints & Support", "view")
+        ? <TenantSupportTickets tenantName={user.tenantName} />
+        : renderPermissionDenied("Ask an organization administrator to configure support access.");
+    }
+    if (activePage === "Roles & Permissions" && canManageTenantAccess) return renderRolesPermissions();
 
     const entry = activeModuleKey
       ? moduleByKey.get(activeModuleKey)
       : moduleByTitle.get(activePage);
-    if (!entry) return renderOverview();
-    const permittedGroups = isSuperAdmin
-      ? moduleGroups.map((group) => group.key)
-      : (defaultRolePermissions[activeRole] ?? []);
-    const mayViewEntry = user.tenantRole === "admin"
-      || user.tenantRole === "tenant_owner"
-      || (user.permissionMap !== null
-        ? user.permissionMap[entry.key]?.includes("view") ?? false
-        : isSuperAdmin || permittedGroups.includes(entry.groupKey));
+    if (!entry) {
+      return hasModulePermission("Command Centre", "view")
+        ? renderOverview()
+        : renderPermissionDenied("Ask an organization administrator to grant workspace access.");
+    }
+    const mayViewEntry = hasModulePermission(entry.title, "view");
     if (!mayViewEntry) {
       return (
         <section className="panel permission-denied">
@@ -4740,12 +4762,14 @@ export default function NenoApp({
             The {activeRole} role does not currently have access to{" "}
             {entry.groupTitle}.
           </p>
-          <button
-            className="button button-outline"
-            onClick={() => navigate("Roles & Permissions")}
-          >
-            Review role permissions
-          </button>
+          {canManageTenantAccess && (
+            <button
+              className="button button-outline"
+              onClick={() => navigate("Roles & Permissions")}
+            >
+              Review role permissions
+            </button>
+          )}
         </section>
       );
     }
@@ -4857,14 +4881,8 @@ export default function NenoApp({
         const navModule = modules.find((module) =>
           module.title === item && module.groupKey === group.key,
         );
-        if (user.permissionMap === null) {
-          return isSuperAdmin || (defaultRolePermissions[activeRole] ?? []).includes(group.key);
-        }
-        if (user.tenantRole === "admin" && user.stationScope === "station") return true;
         if (canManageTenantAccess) return true;
-        return navModule
-          ? user.permissionMap[navModule.key]?.includes("view") ?? false
-          : false;
+        return navModule ? hasModulePermission(navModule.title, "view") : false;
       }),
     }))
     .filter((group) =>
@@ -4872,10 +4890,7 @@ export default function NenoApp({
       && group.items.length > 0
       && (group.key !== "driver-workspace" || user.tenantRole === "driver"),
     );
-  const canViewDevicePresence = isSuperAdmin
-    || (["tenant_owner", "admin"].includes(user.tenantRole) && user.stationScope !== "station")
-    || (["tenant_owner", "admin", "manager", "station_agent"].includes(user.tenantRole)
-      && (user.stationScope === "station" || user.tenantRole === "station_agent"));
+  const canViewDevicePresence = hasModulePermission("Connected Devices", "view");
   const workspaceCrumb = {
     label: "Home",
     onClick: () => navigate("Command Centre", "workspace"),

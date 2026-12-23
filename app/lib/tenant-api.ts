@@ -5,7 +5,9 @@ import { moduleByTitle } from "@/app/data/module-catalog";
 import {
   actionForRequest,
   hasResourceAction,
+  isStationLevelUser,
   resourceForRequest,
+  tenantResourceActionsForScope,
 } from "./tenant-permissions";
 
 export type TenantPermission =
@@ -93,6 +95,7 @@ export function hasTenantPermission(
   }
   if (user.permissionMap !== null) {
     if (permission === "workspace:read") return true;
+    if (permission === "notifications:write" && isStationLevelUser(user)) return true;
     if (permission === "finance:read") {
       return ["Financial Overview", "Income", "Expenses"].some((title) => {
         const resource = moduleByTitle.get(title)?.key;
@@ -158,9 +161,20 @@ export async function requireTenantApiContext(
   }
 
   const database = getTenantDatabase(user.tenantSlug);
+  const isStationNotificationReadRequest = isStationLevelUser(user)
+    && request.method === "PATCH"
+    && new URL(request.url).pathname === "/api/tenant/notifications";
   if (user.permissionMap === null) {
     if (!hasTenantPermission(user, permission)) {
       return apiJson({ error: "You do not have permission to perform this action." }, 403);
+    }
+    if (isStationLevelUser(user)
+      && new URL(request.url).pathname !== "/api/tenant/workspace"
+      && !isStationNotificationReadRequest) {
+      const resource = await resourceForRequest(request, database);
+      if (!resource || !tenantResourceActionsForScope(resource, true).includes(actionForRequest(request))) {
+        return apiJson({ error: "You do not have permission to perform this action." }, 403);
+      }
     }
   } else if (new URL(request.url).pathname !== "/api/tenant/workspace") {
     const resource = await resourceForRequest(request, database);
@@ -189,7 +203,7 @@ export async function requireTenantApiContext(
     const resourcePermission = resource
       ? hasResourceAction(user, resource, action)
       : false;
-    if (resourcePermission !== true) {
+    if (resourcePermission !== true && !isStationNotificationReadRequest) {
       return apiJson({ error: "You do not have permission to perform this action." }, 403);
     }
   }

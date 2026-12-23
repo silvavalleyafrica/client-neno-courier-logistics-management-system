@@ -12,6 +12,56 @@ const viewOnlyResourceGroups = new Set([
   "administration",
   "customer-portal",
 ]);
+const stationLevelResourceTitles = new Set([
+  "Command Centre",
+  "Business Intelligence",
+  "Connected Devices",
+  "Shipments & Consignments",
+  "Dispatch & Manifests",
+  "Receivable",
+  "Collection",
+  "Inter-Station Transfers",
+  "Deliveries",
+  "Exceptions & Claims",
+  "Returns Management",
+  "Public Shipment Tracking",
+  "All Stations",
+  "Station Overview",
+  "Station Staff",
+  "Station Cashbook",
+  "Station Expenses",
+  "Station Inventory",
+  "Station Reconciliation",
+  "Station Performance",
+  "Vehicles",
+  "Station Stock",
+]);
+const stationLevelViewOnlyTitles = new Set([
+  "Command Centre",
+  "Business Intelligence",
+  "Connected Devices",
+  "Public Shipment Tracking",
+  "Station Overview",
+  "Station Performance",
+  "Vehicles",
+  "Station Stock",
+]);
+const stationLevelViewAndUpdateTitles = new Set(["All Stations"]);
+const stationLevelResourceKeys = new Set(
+  modules
+    .filter((module) => stationLevelResourceTitles.has(module.title))
+    .map((module) => module.key),
+);
+const stationLevelViewOnlyKeys = new Set(
+  modules
+    .filter((module) => stationLevelViewOnlyTitles.has(module.title))
+    .map((module) => module.key),
+);
+const stationLevelViewAndUpdateKeys = new Set(
+  modules
+    .filter((module) => stationLevelViewAndUpdateTitles.has(module.title))
+    .map((module) => module.key),
+);
 
 export const tenantResourceCatalog: Array<{
   key: string;
@@ -56,6 +106,23 @@ export function isOrganizationAdministrator(user: AuthenticatedUser) {
     || (user.tenantRole === "admin" && user.stationScope !== "station" && !user.stationId);
 }
 
+export function isStationLevelUser(user: AuthenticatedUser) {
+  if (isOrganizationAdministrator(user) || user.stationScope === "headquarters") return false;
+  return user.stationScope === "station"
+    || Boolean(user.stationId)
+    || (user.tenantRole === "station_agent" && user.stationScope !== "headquarters");
+}
+
+export function tenantResourceActionsForScope(resourceKey: string, stationLevel: boolean) {
+  const resource = tenantResourceCatalog.find((item) => item.key === resourceKey);
+  if (!resource) return [];
+  if (!stationLevel) return resource.actions;
+  if (!stationLevelResourceKeys.has(resourceKey)) return [];
+  if (stationLevelViewOnlyKeys.has(resourceKey)) return ["view"] as TenantAction[];
+  if (stationLevelViewAndUpdateKeys.has(resourceKey)) return ["view", "update"] as TenantAction[];
+  return resource.actions;
+}
+
 export function hasResourceAction(
   user: AuthenticatedUser,
   resourceKey: string,
@@ -65,7 +132,11 @@ export function hasResourceAction(
     || (user.tenantRole === "admin" && user.stationScope !== "station" && !user.stationId)) {
     return true;
   }
-  if (user.tenantRole === "admin" && user.stationScope === "station") return true;
+  const stationLevel = isStationLevelUser(user);
+  if (stationLevel && !tenantResourceActionsForScope(resourceKey, true).includes(action)) {
+    return false;
+  }
+  if (user.tenantRole === "admin" && stationLevel) return true;
   if (user.permissionMap !== null) {
     return user.permissionMap[resourceKey]?.includes(action) ?? false;
   }

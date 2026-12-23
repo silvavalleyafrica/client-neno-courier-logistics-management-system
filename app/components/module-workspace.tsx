@@ -36,7 +36,11 @@ import {
   moduleGroups,
 } from "../data/module-catalog";
 import type { CashflowEntry, KenyaStation } from "../data/kenya";
-import { tenantResourceCatalog, type TenantAction } from "../lib/tenant-permissions";
+import {
+  tenantResourceActionsForScope,
+  tenantResourceCatalog,
+  type TenantAction,
+} from "../lib/tenant-permissions";
 import { SearchableSelect, phoneCountryOptions } from "./shipment-create-modal";
 import ModalShell from "./modal-shell";
 import {
@@ -113,17 +117,38 @@ function canonicalStationLocation(value: string) {
 
 type EmployeePermissionAction = TenantAction;
 
+function isHeadquartersLocation(value: string) {
+  return ["hq", "headquarters", "headquarters / hq", "network-wide"].includes(value.trim().toLowerCase());
+}
+
+function permissionsForWorkLocation(
+  permissions: Record<string, EmployeePermissionAction[]>,
+  location: string,
+) {
+  const stationLevel = !isHeadquartersLocation(location);
+  if (!stationLevel) return permissions;
+  const scopedPermissions: Record<string, EmployeePermissionAction[]> = {};
+  for (const [resourceKey, actions] of Object.entries(permissions)) {
+    const availableActions = tenantResourceActionsForScope(resourceKey, stationLevel);
+    const permittedActions = actions.filter((action): action is EmployeePermissionAction =>
+      availableActions.includes(action),
+    );
+    if (permittedActions.length > 0) scopedPermissions[resourceKey] = permittedActions;
+  }
+  return scopedPermissions;
+}
+
 function employeePermissionPreset(role: string) {
   const groupsByRole: Record<string, string[]> = {
-    manager: moduleGroups.map((group) => group.key).filter((key) => key !== "administration"),
-    operations: ["workspace", "courier-operations", "station-management"],
-    finance: ["workspace", "sales-billing", "finance-accounting", "procurement", "reports-analytics"],
+    manager: moduleGroups.map((group) => group.key).filter((key) => key !== "administration" && key !== "workspace"),
+    operations: ["courier-operations", "station-management"],
+    finance: ["sales-billing", "finance-accounting", "procurement", "reports-analytics"],
     station_agent: ["courier-operations", "station-management"],
     rider: ["rider-portal"],
     driver: ["driver-workspace"],
-    viewer: ["workspace"],
+    viewer: [],
   };
-  const permittedGroups = new Set(groupsByRole[role] ?? ["workspace"]);
+  const permittedGroups = new Set(groupsByRole[role] ?? []);
   const result: Record<string, EmployeePermissionAction[]> = {};
   for (const module of tenantResourceCatalog) {
     if (!permittedGroups.has(module.groupKey)) continue;
@@ -5924,6 +5949,9 @@ function RecordForm({
   const currentStation = canonicalStationLocation(String(
     record?.location || record?.fields.location || "",
   ).trim());
+  const initialWorkLocation = currentStation
+    || canonicalStationLocation(defaultStationName || "")
+    || "HQ";
   const stationOptions = [
     ...(isEmployee
       ? [{ value: "HQ", label: "Headquarters / HQ · network-wide", disabled: false }]
@@ -5956,16 +5984,29 @@ function RecordForm({
   const [selectedRole, setSelectedRole] = useState(
     String(record?.fields.accessRole || "viewer"),
   );
-  const [selectedWorkLocation, setSelectedWorkLocation] = useState(currentStation || "HQ");
+  const [selectedWorkLocation, setSelectedWorkLocation] = useState(initialWorkLocation);
   const [employeePermissions, setEmployeePermissions] = useState(
-    parseEmployeePermissions(record?.fields.accessPermissions, String(record?.fields.accessRole || "viewer")),
+    permissionsForWorkLocation(
+      parseEmployeePermissions(record?.fields.accessPermissions, String(record?.fields.accessRole || "viewer")),
+      initialWorkLocation,
+    ),
   );
+  const [permissionSearch, setPermissionSearch] = useState("");
   useEffect(() => {
     const role = String(record?.fields.accessRole || "viewer");
     setSelectedRole(role);
-    setSelectedWorkLocation(currentStation || "HQ");
-    setEmployeePermissions(parseEmployeePermissions(record?.fields.accessPermissions, role));
-  }, [record?.id, record?.fields.accessPermissions, record?.fields.accessRole, currentStation]);
+    const location = currentStation
+      || canonicalStationLocation(defaultStationName || "")
+      || "HQ";
+    setSelectedWorkLocation(location);
+    setEmployeePermissions(permissionsForWorkLocation(
+      parseEmployeePermissions(record?.fields.accessPermissions, role),
+      location,
+    ));
+  }, [record?.id, record?.fields.accessPermissions, record?.fields.accessRole, currentStation, defaultStationName]);
+  useEffect(() => {
+    setPermissionSearch("");
+  }, [module.key, record?.id]);
   const platformAccessDefault = record
     ? record.fields.platformAccess === "true"
     : true;
@@ -5975,6 +6016,23 @@ function RecordForm({
   useEffect(() => {
     setPlatformAccessEnabled(platformAccessDefault);
   }, [platformAccessDefault, record?.id]);
+  const showPermissionEditor =
+    isEmployee && canManagePermissions && platformAccessEnabled && selectedRole !== "admin";
+  const permissionSearchTerm = permissionSearch.trim().toLowerCase();
+  const scopedPermissionResources = tenantResourceCatalog.flatMap((resource) => {
+    const actions = tenantResourceActionsForScope(
+      resource.key,
+      !isHeadquartersLocation(selectedWorkLocation),
+    );
+    return actions.length > 0 ? [{ ...resource, actions }] : [];
+  });
+  const matchingPermissionResources = scopedPermissionResources.filter((resource) => {
+    if (!permissionSearchTerm) return true;
+    const groupTitle = moduleGroups.find((group) => group.key === resource.groupKey)?.title ?? "";
+    return `${resource.title} ${resource.key} ${groupTitle} ${resource.actions.join(" ")}`
+      .toLowerCase()
+      .includes(permissionSearchTerm);
+  });
   const statuses = Array.from(
     new Set([...getModuleStatuses(module), ...(record ? [record.status] : [])]),
   );
@@ -6214,7 +6272,11 @@ function RecordForm({
     >
       <form
         id="module-record-form"
-        className={isEmployee ? "employee-record-form" : undefined}
+        className={
+          isEmployee
+            ? `employee-record-form employee-form-layout${showPermissionEditor ? " employee-form-layout-with-permissions" : ""}`
+            : undefined
+        }
         onSubmit={onSubmit}
       >
         <div className={isEmployee ? "employee-form-scroll" : undefined}>
@@ -6305,7 +6367,12 @@ function RecordForm({
                     label={field.label}
                     name={field.key}
                     defaultValue={canonicalStationLocation(String(value ?? ""))}
-                    onChange={setSelectedWorkLocation}
+                    onChange={(location) => {
+                      setSelectedWorkLocation(location);
+                      setEmployeePermissions((current) =>
+                        permissionsForWorkLocation(current, location),
+                      );
+                    }}
                     options={stationOptions}
                     placeholder={
                       stationOptions.some((option) => !option.disabled)
@@ -6350,8 +6417,7 @@ function RecordForm({
               }
               if (field.type === "select") {
                 if (isEmployee && field.key === "accessRole") {
-                  const atHeadquarters = ["hq", "headquarters", "headquarters / hq", "network-wide"]
-                    .includes(selectedWorkLocation.trim().toLowerCase());
+                  const atHeadquarters = isHeadquartersLocation(selectedWorkLocation);
                   return (
                     <div className="employee-access-role-field" key={field.key}>
                       <SearchableSelect
@@ -6360,7 +6426,10 @@ function RecordForm({
                         value={selectedRole}
                         onChange={(role) => {
                           setSelectedRole(role);
-                          setEmployeePermissions(employeePermissionPreset(role));
+                          setEmployeePermissions(permissionsForWorkLocation(
+                            employeePermissionPreset(role),
+                            selectedWorkLocation,
+                          ));
                         }}
                         required={platformAccessEnabled}
                         options={(field.options ?? []).map((role) => ({
@@ -6509,57 +6578,6 @@ function RecordForm({
               );
             })}
           </div>
-          {isEmployee && canManagePermissions && platformAccessEnabled && selectedRole !== "admin" && (
-            <section className="employee-resource-permissions" aria-label="Resource and action permissions">
-              <input
-                type="hidden"
-                name="accessPermissions"
-                value={JSON.stringify(employeePermissions)}
-              />
-              <div>
-                <h3>Page and action access</h3>
-                <p>These permissions apply to this employee’s workspace resources. The selected location sets their HQ or station scope.</p>
-              </div>
-              {moduleGroups.map((group) => {
-                const groupModules = tenantResourceCatalog.filter((item) => item.groupKey === group.key);
-                return (
-                  <details key={group.key}>
-                    <summary>{group.title}</summary>
-                    <div className="employee-resource-permission-list">
-                      {groupModules.map((resource) => {
-                        const actions = groupModules.find((item) => item.key === resource.key)?.actions ?? ["view"];
-                        return (
-                          <fieldset key={resource.key}>
-                            <legend>{resource.title}</legend>
-                            {actions.map((action) => (
-                              <label key={action}>
-                                <input
-                                  type="checkbox"
-                                  checked={employeePermissions[resource.key]?.includes(action) ?? false}
-                                  onChange={(event) => {
-                                    setEmployeePermissions((current) => {
-                                      const selected = new Set(current[resource.key] ?? []);
-                                      if (event.target.checked) selected.add(action);
-                                      else selected.delete(action);
-                                      const next = { ...current };
-                                      if (selected.size) next[resource.key] = [...selected];
-                                      else delete next[resource.key];
-                                      return next;
-                                    });
-                                  }}
-                                />
-                                <span>{action[0].toUpperCase() + action.slice(1)}</span>
-                              </label>
-                            ))}
-                          </fieldset>
-                        );
-                      })}
-                    </div>
-                  </details>
-                );
-              })}
-            </section>
-          )}
           {missingRequiredOptions.length > 0 && (
             <p className="form-message form-message-error" role="status">
               Add the required linked records before saving:{" "}
@@ -6575,6 +6593,74 @@ function RecordForm({
             </div>
           )}
         </div>
+        {showPermissionEditor && (
+          <section className="employee-resource-permissions" aria-label="Resource and action permissions">
+            <input
+              type="hidden"
+              name="accessPermissions"
+              value={JSON.stringify(employeePermissions)}
+            />
+            <div>
+              <h3>Page and action access</h3>
+              <p>HQ employees can be assigned any resource. Station employees see only station-safe resources, and unavailable actions are removed when their location changes.</p>
+            </div>
+            <label className="employee-resource-search">
+              <Search size={16} aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="Search modules, features, and actions"
+                onChange={(event) => setPermissionSearch(event.target.value)}
+                placeholder="Search modules, features, or actions"
+                value={permissionSearch}
+              />
+            </label>
+            <p className="employee-resource-search-count" aria-live="polite">
+              {matchingPermissionResources.length}{" "}
+              {matchingPermissionResources.length === 1 ? "resource" : "resources"}
+              {permissionSearchTerm ? " found" : " available"}
+            </p>
+            {matchingPermissionResources.length === 0 ? (
+              <p className="employee-resource-empty">No modules or actions match that search.</p>
+            ) : (
+              moduleGroups.map((group) => {
+                const groupModules = matchingPermissionResources.filter((item) => item.groupKey === group.key);
+                if (groupModules.length === 0) return null;
+                return (
+                  <details key={group.key} open={permissionSearchTerm ? true : undefined}>
+                    <summary>{group.title}</summary>
+                    <div className="employee-resource-permission-list">
+                      {groupModules.map((resource) => (
+                        <fieldset key={resource.key}>
+                          <legend>{resource.title}</legend>
+                          {resource.actions.map((action) => (
+                            <label key={action}>
+                              <input
+                                type="checkbox"
+                                checked={employeePermissions[resource.key]?.includes(action) ?? false}
+                                onChange={(event) => {
+                                  setEmployeePermissions((current) => {
+                                    const selected = new Set(current[resource.key] ?? []);
+                                    if (event.target.checked) selected.add(action);
+                                    else selected.delete(action);
+                                    const next = { ...current };
+                                    if (selected.size) next[resource.key] = [...selected];
+                                    else delete next[resource.key];
+                                    return next;
+                                  });
+                                }}
+                              />
+                              <span>{action[0].toUpperCase() + action.slice(1)}</span>
+                            </label>
+                          ))}
+                        </fieldset>
+                      ))}
+                    </div>
+                  </details>
+                );
+              })
+            )}
+          </section>
+        )}
       </form>
     </ModalShell>
   );

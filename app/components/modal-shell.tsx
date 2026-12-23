@@ -1,7 +1,46 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { X } from "lucide-react";
+
+let activeScrollLocks = 0;
+let previousScrollStyles: {
+  htmlOverflowY: string;
+  bodyOverflowY: string;
+  bodyPaddingRight: string;
+} | null = null;
+
+function lockPageScroll() {
+  const html = document.documentElement;
+  const body = document.body;
+
+  if (activeScrollLocks === 0) {
+    previousScrollStyles = {
+      htmlOverflowY: html.style.overflowY,
+      bodyOverflowY: body.style.overflowY,
+      bodyPaddingRight: body.style.paddingRight,
+    };
+
+    const scrollbarWidth = window.innerWidth - html.clientWidth;
+    html.style.overflowY = "hidden";
+    body.style.overflowY = "hidden";
+    if (scrollbarWidth > 0) {
+      const currentPadding = Number.parseFloat(window.getComputedStyle(body).paddingRight) || 0;
+      body.style.paddingRight = `${currentPadding + scrollbarWidth}px`;
+    }
+  }
+
+  activeScrollLocks += 1;
+  return () => {
+    activeScrollLocks = Math.max(0, activeScrollLocks - 1);
+    if (activeScrollLocks === 0 && previousScrollStyles) {
+      html.style.overflowY = previousScrollStyles.htmlOverflowY;
+      body.style.overflowY = previousScrollStyles.bodyOverflowY;
+      body.style.paddingRight = previousScrollStyles.bodyPaddingRight;
+      previousScrollStyles = null;
+    }
+  };
+}
 
 type ModalShellProps = {
   title: ReactNode;
@@ -38,6 +77,8 @@ export default function ModalShell({
   overlay,
   children,
 }: ModalShellProps) {
+  useEffect(() => lockPageScroll(), []);
+
   return (
     <div
       className={`modal-backdrop${backdropClassName ? ` ${backdropClassName}` : ""}`}

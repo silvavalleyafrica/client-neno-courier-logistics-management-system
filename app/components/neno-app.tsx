@@ -56,7 +56,7 @@ import { getCountries, parsePhoneNumberFromString } from "libphonenumber-js";
 import { AuthActionForm } from "./auth-forms";
 import type { AuthenticatedUser } from "../lib/auth";
 import ModuleWorkspace, { descriptionFor } from "./module-workspace";
-import ConnectedDevicesView from "./connected-devices-view";
+import ConnectedDevicesView, { formatDeviceName } from "./connected-devices-view";
 import ModalShell from "./modal-shell";
 import OperationalWorkspace from "./operational-workspace";
 import {
@@ -484,7 +484,7 @@ export default function NenoApp({
         socket?.send(JSON.stringify({
           type: "metadata",
           clientKind: "web",
-          deviceName: navigator.userAgent.slice(0, 80),
+          deviceName: formatDeviceName(navigator.userAgent, "web"),
           appVersion: "web",
         }));
       });

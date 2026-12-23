@@ -57,7 +57,7 @@ export async function GET(request: Request) {
                 presence.user_id, user_account.full_name, user_account.email,
                 presence.station_id, presence.station_name, presence.client_kind, presence.device_name,
                 presence.app_version, presence.connected_at, presence.last_seen_at,
-                presence.disconnected_at
+                presence.disconnected_at, presence.disconnected_at IS NULL AS socket_connected
          FROM device_presence presence
          JOIN tenants tenant ON tenant.id = presence.tenant_id
          JOIN platform_users user_account ON user_account.id = presence.user_id
@@ -73,7 +73,7 @@ export async function GET(request: Request) {
               presence.user_id, user_account.full_name, user_account.email,
               presence.station_id, presence.station_name, presence.client_kind, presence.device_name,
               presence.app_version, presence.connected_at, presence.last_seen_at,
-              presence.disconnected_at
+              presence.disconnected_at, presence.disconnected_at IS NULL AS socket_connected
        FROM device_presence presence
        JOIN tenants tenant ON tenant.id = presence.tenant_id
        JOIN platform_users user_account ON user_account.id = presence.user_id

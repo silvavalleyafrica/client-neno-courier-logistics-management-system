@@ -32,6 +32,7 @@ export async function createInvitation(input: {
   stationId?: string | null;
   stationScope?: "headquarters" | "station" | null;
   employeeId?: string | null;
+  permissionMap?: Record<string, string[]> | null;
 }) {
   const client = await getMasterDatabase().connect();
   const invitationId = randomUUID();
@@ -66,9 +67,10 @@ export async function createInvitation(input: {
     await client.query(
       `INSERT INTO platform_invitations
          (id, email, full_name, invitation_type, system_role, tenant_id, tenant_role,
-          token_hash, invited_by_user_id, expires_at, station_id, employee_id, station_scope)
+          token_hash, invited_by_user_id, expires_at, station_id, employee_id, station_scope,
+          permission_map)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
-               NOW() + ($10 * INTERVAL '1 day'), $11, $12, $13)`,
+               NOW() + ($10 * INTERVAL '1 day'), $11, $12, $13, $14::JSONB)`,
       [
         invitationId,
         input.email,
@@ -83,6 +85,9 @@ export async function createInvitation(input: {
         input.stationId ?? null,
         input.employeeId ?? null,
         input.stationScope ?? (input.stationId ? "station" : null),
+        input.permissionMap === undefined || input.permissionMap === null
+          ? null
+          : JSON.stringify(input.permissionMap),
       ],
     );
     if (input.type === "tenant_member" && input.tenantId) {
@@ -210,7 +215,14 @@ export async function createInvitation(input: {
         input.invitedByUserId,
         input.tenantId,
         invitationId,
-        JSON.stringify({ email: input.email, invitationType: input.type, tenantRole: input.tenantRole }),
+        JSON.stringify({
+          email: input.email,
+          invitationType: input.type,
+          tenantRole: input.tenantRole,
+          stationId: input.stationId ?? null,
+          stationScope: input.stationScope ?? (input.stationId ? "station" : null),
+          permissionMap: input.permissionMap ?? null,
+        }),
       ],
     );
     await client.query("COMMIT");
@@ -277,8 +289,12 @@ export async function listTenantTeam(tenantId: string) {
       role: string;
       status: string;
       created_at: Date;
+      station_id: string | null;
+      station_scope: "headquarters" | "station" | null;
+      permission_map: Record<string, string[]> | null;
     }>(
-      `SELECT u.id, u.full_name, u.email, m.role, m.status, m.created_at
+      `SELECT u.id, u.full_name, u.email, m.role, m.status, m.created_at,
+              m.station_id, m.station_scope, m.permission_map
        FROM tenant_memberships m
        JOIN platform_users u ON u.id = m.user_id
        WHERE m.tenant_id = $1
@@ -292,10 +308,13 @@ export async function listTenantTeam(tenantId: string) {
       full_name: string;
       tenant_role: string;
       station_id: string | null;
+      station_scope: "headquarters" | "station" | null;
+      permission_map: Record<string, string[]> | null;
       expires_at: Date;
       created_at: Date;
     }>(
-      `SELECT id, email, full_name, tenant_role, station_id, expires_at, created_at
+      `SELECT id, email, full_name, tenant_role, station_id, station_scope,
+              permission_map, expires_at, created_at
        FROM platform_invitations
        WHERE tenant_id = $1
          AND invitation_type = 'tenant_member'
@@ -361,9 +380,10 @@ export async function acceptInvitation(input: {
       tenant_role: TenantInvitationRole | null;
       station_id: string | null;
       station_scope: "headquarters" | "station" | null;
+      permission_map: Record<string, string[]> | null;
     }>(
       `SELECT id, email, full_name, invitation_type, system_role, tenant_id, tenant_role,
-              station_id, station_scope
+              station_id, station_scope, permission_map
        FROM platform_invitations
        WHERE token_hash = $1
          AND accepted_at IS NULL
@@ -442,14 +462,23 @@ export async function acceptInvitation(input: {
     if (invitation.invitation_type === "tenant_member" && invitation.tenant_id && invitation.tenant_role) {
       await client.query(
         `INSERT INTO tenant_memberships
-           (id, user_id, tenant_id, role, status, station_id, station_scope)
-         VALUES ($1, $2, $3, $4, 'active', $5, $6)
+           (id, user_id, tenant_id, role, status, station_id, station_scope, permission_map)
+         VALUES ($1, $2, $3, $4, 'active', $5, $6, $7::JSONB)
          ON CONFLICT (user_id, tenant_id) DO UPDATE SET
            role = EXCLUDED.role,
            station_id = EXCLUDED.station_id,
            station_scope = EXCLUDED.station_scope,
+           permission_map = EXCLUDED.permission_map,
            status = 'active'`,
-        [randomUUID(), userId, invitation.tenant_id, invitation.tenant_role, invitation.station_id, invitation.station_scope],
+        [
+          randomUUID(),
+          userId,
+          invitation.tenant_id,
+          invitation.tenant_role,
+          invitation.station_id,
+          invitation.station_scope,
+          invitation.permission_map === null ? null : JSON.stringify(invitation.permission_map),
+        ],
       );
       await client.query(
         `UPDATE tenant_seats
@@ -464,9 +493,20 @@ export async function acceptInvitation(input: {
     );
     await client.query(
       `INSERT INTO platform_audit_events
-         (id, actor_user_id, tenant_id, event_type, entity_type, entity_id)
-       VALUES ($1, $2, $3, 'platform.invitation.accepted', 'platform_user', $2)`,
-      [randomUUID(), userId, invitation.tenant_id],
+         (id, actor_user_id, tenant_id, event_type, entity_type, entity_id, details)
+       VALUES ($1, $2, $3, 'platform.invitation.accepted', 'platform_user', $2, $4::JSONB)`,
+      [
+        randomUUID(),
+        userId,
+        invitation.tenant_id,
+        JSON.stringify({
+          invitationId: invitation.id,
+          tenantRole: invitation.tenant_role,
+          stationId: invitation.station_id,
+          stationScope: invitation.station_scope,
+          permissionMap: invitation.permission_map,
+        }),
+      ],
     );
     await client.query("COMMIT");
     return {

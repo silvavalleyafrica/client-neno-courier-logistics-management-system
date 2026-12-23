@@ -33,8 +33,10 @@ import {
   ModuleEntry,
   moduleByKey,
   moduleByTitle,
+  moduleGroups,
 } from "../data/module-catalog";
 import type { CashflowEntry, KenyaStation } from "../data/kenya";
+import { tenantResourceCatalog, type TenantAction } from "../lib/tenant-permissions";
 import { SearchableSelect, phoneCountryOptions } from "./shipment-create-modal";
 import ModalShell from "./modal-shell";
 import {
@@ -81,6 +83,7 @@ type Props = {
   ) => void;
   onNotify: (message: string) => void;
   canWrite: boolean;
+  canManagePermissions: boolean;
   onTrack: (waybill: string) => void;
 };
 
@@ -106,6 +109,41 @@ function canonicalStationLocation(value: string) {
   return ["hq", "headquarters", "headquarters / hq", "network-wide"].includes(value.trim().toLowerCase())
     ? "HQ"
     : value;
+}
+
+type EmployeePermissionAction = TenantAction;
+
+function employeePermissionPreset(role: string) {
+  const groupsByRole: Record<string, string[]> = {
+    manager: moduleGroups.map((group) => group.key).filter((key) => key !== "administration"),
+    operations: ["workspace", "courier-operations", "station-management"],
+    finance: ["workspace", "sales-billing", "finance-accounting", "procurement", "reports-analytics"],
+    station_agent: ["courier-operations", "station-management"],
+    rider: ["rider-portal"],
+    driver: ["driver-workspace"],
+    viewer: ["workspace"],
+  };
+  const permittedGroups = new Set(groupsByRole[role] ?? ["workspace"]);
+  const result: Record<string, EmployeePermissionAction[]> = {};
+  for (const module of tenantResourceCatalog) {
+    if (!permittedGroups.has(module.groupKey)) continue;
+    result[module.key] = [...module.actions];
+  }
+  return result;
+}
+
+function parseEmployeePermissions(value: string | undefined, role: string) {
+  if (value) {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        return parsed as Record<string, EmployeePermissionAction[]>;
+      }
+    } catch {
+      return employeePermissionPreset(role);
+    }
+  }
+  return employeePermissionPreset(role);
 }
 
 function recordMatchesStationScope(record: ModuleRecord, stationName: string) {
@@ -1598,6 +1636,7 @@ export default function ModuleWorkspace({
   onManifestAction,
   onNotify,
   canWrite,
+  canManagePermissions,
   onTrack,
 }: Props) {
   const [query, setQuery] = useState("");
@@ -1862,13 +1901,19 @@ export default function ModuleWorkspace({
         return;
       }
 
-      const recordValues: Record<string, string> = isVehicleAssignment
+      const recordValues: Record<string, string> = isVehicleAssignment || module.title === "Employees"
         ? { ...(editingRecord?.fields ?? {}) }
         : {};
       for (const field of fields) {
         recordValues[field.key] = String(values[field.key] ?? "").trim();
       }
       if (module.title === "Employees") {
+        if (typeof values.accessPermissions === "string") {
+          recordValues.accessPermissions = values.accessPermissions;
+        }
+        if (String(values.accessRole ?? recordValues.accessRole ?? "") === "admin") {
+          delete recordValues.accessPermissions;
+        }
         const country = getCountries().find(
           (code) => code === String(values.phoneCountry ?? "KE"),
         );
@@ -2329,6 +2374,7 @@ export default function ModuleWorkspace({
               ? financeStationFilter
               : undefined
           }
+          canManagePermissions={canManagePermissions}
           isSubmitting={isRecordSubmitting}
           error={formError}
           onClose={() => {
@@ -5820,6 +5866,7 @@ function RecordForm({
   shipments,
   stations,
   defaultStationName,
+  canManagePermissions,
   isSubmitting,
   error,
   onClose,
@@ -5836,6 +5883,7 @@ function RecordForm({
   shipments: Shipment[];
   stations: KenyaStation[];
   defaultStationName?: string;
+  canManagePermissions: boolean;
   isSubmitting: boolean;
   error: string;
   onClose: () => void;
@@ -5905,6 +5953,19 @@ function RecordForm({
   }
   const [selectedDepartment, setSelectedDepartment] =
     useState(currentDepartment);
+  const [selectedRole, setSelectedRole] = useState(
+    String(record?.fields.accessRole || "viewer"),
+  );
+  const [selectedWorkLocation, setSelectedWorkLocation] = useState(currentStation || "HQ");
+  const [employeePermissions, setEmployeePermissions] = useState(
+    parseEmployeePermissions(record?.fields.accessPermissions, String(record?.fields.accessRole || "viewer")),
+  );
+  useEffect(() => {
+    const role = String(record?.fields.accessRole || "viewer");
+    setSelectedRole(role);
+    setSelectedWorkLocation(currentStation || "HQ");
+    setEmployeePermissions(parseEmployeePermissions(record?.fields.accessPermissions, role));
+  }, [record?.id, record?.fields.accessPermissions, record?.fields.accessRole, currentStation]);
   const platformAccessDefault = record
     ? record.fields.platformAccess === "true"
     : true;
@@ -6244,6 +6305,7 @@ function RecordForm({
                     label={field.label}
                     name={field.key}
                     defaultValue={canonicalStationLocation(String(value ?? ""))}
+                    onChange={setSelectedWorkLocation}
                     options={stationOptions}
                     placeholder={
                       stationOptions.some((option) => !option.disabled)
@@ -6287,6 +6349,37 @@ function RecordForm({
                 );
               }
               if (field.type === "select") {
+                if (isEmployee && field.key === "accessRole") {
+                  const atHeadquarters = ["hq", "headquarters", "headquarters / hq", "network-wide"]
+                    .includes(selectedWorkLocation.trim().toLowerCase());
+                  return (
+                    <div className="employee-access-role-field" key={field.key}>
+                      <SearchableSelect
+                        label="Workspace role"
+                        name={field.key}
+                        value={selectedRole}
+                        onChange={(role) => {
+                          setSelectedRole(role);
+                          setEmployeePermissions(employeePermissionPreset(role));
+                        }}
+                        required={platformAccessEnabled}
+                        options={(field.options ?? []).map((role) => ({
+                          value: role,
+                          label: role === "admin"
+                            ? (atHeadquarters ? "Organization Admin" : "Station Admin")
+                            : role.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
+                        }))}
+                      />
+                      {selectedRole === "admin" && platformAccessEnabled && (
+                        <p className="form-field-hint">
+                          {atHeadquarters
+                            ? "Organization Admin · access across all stations."
+                            : "Station Admin · full operations access restricted to the selected station."}
+                        </p>
+                      )}
+                    </div>
+                  );
+                }
                 return (
                   <SearchableSelect
                     key={field.key}
@@ -6416,6 +6509,57 @@ function RecordForm({
               );
             })}
           </div>
+          {isEmployee && canManagePermissions && platformAccessEnabled && selectedRole !== "admin" && (
+            <section className="employee-resource-permissions" aria-label="Resource and action permissions">
+              <input
+                type="hidden"
+                name="accessPermissions"
+                value={JSON.stringify(employeePermissions)}
+              />
+              <div>
+                <h3>Page and action access</h3>
+                <p>These permissions apply to this employee’s workspace resources. The selected location sets their HQ or station scope.</p>
+              </div>
+              {moduleGroups.map((group) => {
+                const groupModules = tenantResourceCatalog.filter((item) => item.groupKey === group.key);
+                return (
+                  <details key={group.key}>
+                    <summary>{group.title}</summary>
+                    <div className="employee-resource-permission-list">
+                      {groupModules.map((resource) => {
+                        const actions = groupModules.find((item) => item.key === resource.key)?.actions ?? ["view"];
+                        return (
+                          <fieldset key={resource.key}>
+                            <legend>{resource.title}</legend>
+                            {actions.map((action) => (
+                              <label key={action}>
+                                <input
+                                  type="checkbox"
+                                  checked={employeePermissions[resource.key]?.includes(action) ?? false}
+                                  onChange={(event) => {
+                                    setEmployeePermissions((current) => {
+                                      const selected = new Set(current[resource.key] ?? []);
+                                      if (event.target.checked) selected.add(action);
+                                      else selected.delete(action);
+                                      const next = { ...current };
+                                      if (selected.size) next[resource.key] = [...selected];
+                                      else delete next[resource.key];
+                                      return next;
+                                    });
+                                  }}
+                                />
+                                <span>{action[0].toUpperCase() + action.slice(1)}</span>
+                              </label>
+                            ))}
+                          </fieldset>
+                        );
+                      })}
+                    </div>
+                  </details>
+                );
+              })}
+            </section>
+          )}
           {missingRequiredOptions.length > 0 && (
             <p className="form-message form-message-error" role="status">
               Add the required linked records before saving:{" "}

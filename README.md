@@ -57,7 +57,11 @@ The web manifest and 192px/512px icons support browser installation in standalon
 
 The master database has no user until the platform administrator completes `/setup`; setup creates the first super administrator and closes afterward. Do not seed a shared or default password.
 
-The API enforces a fixed server-side permission map for tenant roles. The role-access screen is read-only and displays workspace navigation defaults. Public waybill tracking is available; customer account ownership, rider-to-assignment linking, digital signatures/photos, GPS, online payment processing, and other external integrations require additional configuration and are not enabled by default.
+Tenant access has three levels: Cargo360 platform super administrator, organization administrator (HQ/network-wide), and station administrator (one station only). Existing memberships without a custom permission map retain their role-based defaults. Organization administrators can configure employee page access and view/create/update/delete actions; explicit permissions are enforced by tenant APIs and protected workspace responses. The single employee Work station / location selection sets HQ or station scope. Platform super administrator access is not assignable as a tenant employee role.
+
+The additive master migration `db/migrations/master/008_tenant_resource_permissions.sql` must be applied to each master database before deploying this permission-aware application. It adds nullable JSONB permission maps to tenant memberships and invitations; `NULL` preserves existing role behavior. Do not apply tenant migrations for this change.
+
+Public waybill tracking is available; customer account ownership, rider-to-assignment linking, digital signatures/photos, GPS, online payment processing, and other external integrations require additional configuration and are not enabled by default.
 
 Shipment email notices are dispatched from the tenant outbox through Resend after shipment, delivery, and manifest updates commit, with bounded retries. SMS notices remain queued until an SMS provider is configured. Manually entered payment status is not a provider-confirmed payment.
 
@@ -72,7 +76,7 @@ node --env-file=.env scripts/migrate.mjs
 
 Apply the additive master-database migration `db/migrations/master/007_employee_seats_billing_presence.sql` and tenant migration `db/migrations/tenant/006_employee_email_unique.sql` with the normal `npm run db:migrate` deployment step before enabling employee platform access. Existing plans, subscriptions, memberships, and invitations are retained. The plan seat rate defaults to KES 500 per month; super administrators can change it under Platform admin → Plans & subscriptions. An invited seat creates one auditable first-year invoice (12 months upfront). Monthly invoices after the first-year term are generated idempotently from the billing view. Payment recording is manual; no payment gateway or automatic collection is configured.
 
-Employee sign-in is email/password invitation only. A manager with organization-wide admin access can enable Platform access on an employee profile, choose an existing workspace role, and assign Headquarters / HQ (network-wide) or one station. Station-scoped membership access is enforced by server-side workspace reads and operational write APIs, including finance entries. Disabling access revokes pending invitations or membership sessions; employees without this toggle do not create billable seats.
+Employee sign-in is email/password invitation only. An organization administrator can enable billable Platform access on an employee profile, choose a workspace role, set HQ or one station using Work station / location, and customize per-resource actions for non-admin roles. The `admin` role is labeled Organization Admin at HQ and Station Admin at a station. Station-scoped membership access remains enforced by server-side workspace reads and operational APIs. Disabling access revokes pending invitations or membership sessions; employees without this toggle do not create billable seats.
 
 ## Device-presence socket contract
 

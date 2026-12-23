@@ -226,6 +226,8 @@ type TenantTeamData = {
     created_at: string;
     station_id: string | null;
     station_name: string | null;
+    station_scope: "headquarters" | "station" | null;
+    permission_map: Record<string, string[]> | null;
   }>;
   invitations: Array<{
     id: string;
@@ -234,11 +236,15 @@ type TenantTeamData = {
     tenant_role: string;
     expires_at: string;
     created_at: string;
+    station_id: string | null;
+    station_scope: "headquarters" | "station" | null;
+    permission_map: Record<string, string[]> | null;
+    station_name?: string | null;
   }>;
 };
 
 const tenantTeamRoles = [
-  ["admin", "Administrator"],
+  ["admin", "Organization Admin"],
   ["manager", "Manager"],
   ["operations", "Operations"],
   ["finance", "Finance"],
@@ -246,6 +252,16 @@ const tenantTeamRoles = [
   ["rider", "Rider"],
   ["viewer", "Read only"],
 ] as const;
+
+function tenantRoleLabel(role: string, stationScope?: string | null, stationId?: string | null) {
+  if (role === "tenant_owner") return "Organization Admin";
+  if (role === "admin") {
+    return stationScope === "station" || stationId ? "Station Admin" : "Organization Admin";
+  }
+  if (role === "station_agent") return "Station Agent";
+  if (role === "viewer") return "Viewer";
+  return role.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
 
 async function tenantApi<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
@@ -564,8 +580,8 @@ export default function NenoApp({
     user.systemRole === "super_admin"
       ? "Super Administrator"
       : ({
-          tenant_owner: "Managing Director",
-          admin: "Managing Director",
+          tenant_owner: "Organization Admin",
+          admin: tenantRoleLabel(user.tenantRole, user.stationScope, user.stationId),
           manager: "Operations Manager",
           operations: "Operations Officer",
           finance: "Finance Officer",
@@ -575,6 +591,10 @@ export default function NenoApp({
           viewer: "Auditor",
         }[user.tenantRole] ?? "Operations Officer");
   const isSuperAdmin = user.systemRole === "super_admin";
+  const isTenantAdmin = user.tenantRole === "tenant_owner" || user.tenantRole === "admin";
+  const canManageTenantAccess = isSuperAdmin
+    || user.tenantRole === "tenant_owner"
+    || (user.tenantRole === "admin" && user.stationScope !== "station" && !user.stationId);
   const [expandedGroup, setExpandedGroup] = useState(
     () =>
       initialGroupKey ??
@@ -1180,11 +1200,12 @@ export default function NenoApp({
     };
   }, [shipments]);
   const isStationAgent = user.tenantRole === "station_agent";
+  const isStationScoped = isStationAgent || user.stationScope === "station";
   const stationMetrics = useMemo(
     () =>
       stations
         .filter(
-          (station) => !isStationAgent || station.name === currentStation?.name,
+          (station) => !isStationScoped || station.name === currentStation?.name,
         )
         .map((station) => {
           const stationShipments = shipments.filter(
@@ -1207,7 +1228,7 @@ export default function NenoApp({
             occupancy,
           };
         }),
-    [currentStation?.name, isStationAgent, shipments, stations],
+    [currentStation?.name, isStationScoped, shipments, stations],
   );
   const filteredStationMetrics = useMemo(
     () =>
@@ -1241,20 +1262,32 @@ export default function NenoApp({
             1000,
         ) / 10
       : 0;
-  const canWriteOperations =
-    isSuperAdmin ||
-    (defaultRoleWritePermissions[activeRole] ?? []).includes(
-      "courier-operations",
-    );
+  const hasModuleAction = (title: string, actions: readonly ("create" | "update" | "delete")[]) => {
+    const module = moduleByTitle.get(title);
+    if (!module) return false;
+    if (isSuperAdmin || isTenantAdmin) return true;
+    if (user.permissionMap !== null) {
+      return actions.some((action) => user.permissionMap?.[module.key]?.includes(action));
+    }
+    return (defaultRoleWritePermissions[activeRole] ?? []).includes(module.groupKey);
+  };
+  const hasModuleWriteAccess = (title: string) =>
+    hasModuleAction(title, ["create", "update", "delete"]);
   const canWriteStations =
-    isSuperAdmin ||
-    (!isStationAgent &&
-      (defaultRoleWritePermissions[activeRole] ?? []).includes(
-        "station-management",
-      ));
+    (user.permissionMap !== null || !isStationAgent)
+    && [
+      "All Stations",
+      "Station Overview",
+      "Station Staff",
+      "Station Cashbook",
+      "Station Expenses",
+      "Station Inventory",
+      "Station Reconciliation",
+      "Station Performance",
+    ].some(hasModuleWriteAccess);
   const canCreateShipment =
-    canWriteOperations &&
-    (!isStationAgent || (workspaceLoaded && currentStation !== null));
+    hasModuleAction("Shipments & Consignments", ["create"]) &&
+    (!isStationScoped || (workspaceLoaded && currentStation !== null));
 
   const currentModule = activeModuleKey
     ? moduleByKey.get(activeModuleKey)
@@ -2674,7 +2707,7 @@ export default function NenoApp({
                       ]}
                       value={statusFilter}
                     />
-                    {canWriteOperations && (
+                    {canCreateShipment && (
                       <label className="button button-outline button-small csv-import-button">
                         <FileText size={15} /> Import CSV
                         <input
@@ -2762,7 +2795,7 @@ export default function NenoApp({
     );
     const focusedStationName =
       selectedStationName ||
-      (isStationAgent ? (currentStation?.name ?? "") : "");
+      (isStationScoped ? (currentStation?.name ?? "") : "");
     const focusedStation = stations.find(
       (station) => station.name === focusedStationName,
     );
@@ -2911,7 +2944,7 @@ export default function NenoApp({
               the network.
             </p>
           </div>
-          {canWriteStations && (
+          {canWriteStations && !isStationScoped && (
             <button
               className="button button-primary"
               onClick={() => setModal("station")}
@@ -3476,11 +3509,8 @@ export default function NenoApp({
       1,
       ...expensesByCategory.map((entry) => entry.total),
     );
-    const canRecordFinancials =
-      isSuperAdmin ||
-      (defaultRoleWritePermissions[activeRole] ?? []).includes(
-        "finance-accounting",
-      );
+    const canRecordIncome = hasModuleAction("Income", ["create"]);
+    const canRecordExpenses = hasModuleAction("Expenses", ["create"]);
     const cashflowTabs: DataTableTab[] = [
       {
         value: "All types",
@@ -3668,26 +3698,30 @@ export default function NenoApp({
                 shillings.
               </p>
             </div>
-            {canRecordFinancials && (
+            {(canRecordIncome || canRecordExpenses) && (
               <div className="cashflow-actions">
-                <button
-                  className="button button-outline button-small"
-                  onClick={() => {
-                    setCashflowType("Income");
-                    setModal("cashflow");
-                  }}
-                >
-                  <Plus size={14} /> Add income
-                </button>
-                <button
-                  className="button button-primary button-small"
-                  onClick={() => {
-                    setCashflowType("Expense");
-                    setModal("cashflow");
-                  }}
-                >
-                  <Plus size={14} /> Record expense
-                </button>
+                {canRecordIncome && (
+                  <button
+                    className="button button-outline button-small"
+                    onClick={() => {
+                      setCashflowType("Income");
+                      setModal("cashflow");
+                    }}
+                  >
+                    <Plus size={14} /> Add income
+                  </button>
+                )}
+                {canRecordExpenses && (
+                  <button
+                    className="button button-primary button-small"
+                    onClick={() => {
+                      setCashflowType("Expense");
+                      setModal("cashflow");
+                    }}
+                  >
+                    <Plus size={14} /> Record expense
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -3955,12 +3989,14 @@ export default function NenoApp({
   }
 
   function renderRolesPermissions() {
-    const permittedGroups = isSuperAdmin
+    const assignedRoleLabel = tenantRoleLabel(user.tenantRole, user.stationScope, user.stationId);
+    const permittedGroups = isSuperAdmin || isTenantAdmin
       ? moduleGroups.map((group) => group.key)
       : (defaultRolePermissions[activeRole] ?? []);
-    const writableGroups = isSuperAdmin
+    const writableGroups = isSuperAdmin || isTenantAdmin
       ? moduleGroups.map((group) => group.key)
       : (defaultRoleWritePermissions[activeRole] ?? []);
+    const hasCustomPermissions = user.permissionMap !== null;
     return (
       <>
         <div className="welcome-row page-title-row">
@@ -3968,12 +4004,17 @@ export default function NenoApp({
             <p className="eyebrow">Administration / Access control</p>
             <h1>Roles & permissions</h1>
             <p className="page-intro">
-              Review the workspace access associated with your assigned role.
+              Review your role, organization or station scope, and resource actions.
             </p>
           </div>
           <span className="select-button role-selector">
             <Users size={15} />
-            Signed in as {activeRole}
+            Signed in as {assignedRoleLabel}
+            {user.stationScope === "station" && currentStation
+              ? ` · ${currentStation.name}`
+              : user.stationScope === "headquarters"
+                ? " · HQ / organization-wide"
+                : ""}
           </span>
         </div>
         <div className="permission-warning">
@@ -3981,24 +4022,45 @@ export default function NenoApp({
           <div>
             <strong>Role access is managed by the organization</strong>
             <span>
-              This page is read-only. Tenant APIs enforce access to protected
-              actions.
+              This page is read-only. Organization administrators can edit per-resource access
+              from an employee profile; tenant APIs enforce every permitted action.
             </span>
           </div>
         </div>
         <section className="panel permission-panel">
           <div className="panel-heading">
             <div>
-              <h2>{activeRole} · workspace access</h2>
+              <h2>{assignedRoleLabel} · workspace access</h2>
               <p>
-                These role presets control workspace navigation; protected
-                actions are checked by the tenant API.
+                {hasCustomPermissions
+                  ? "Explicit resource permissions are authoritative for your account."
+                  : "No custom map is set; this account uses the existing role preset."}
               </p>
             </div>
-            <StatusBadge status="Role preset" />
+            <StatusBadge status={hasCustomPermissions ? "Custom access" : "Role preset"} />
           </div>
           <div className="permission-table">
-            {moduleGroups.map((group) => (
+            {hasCustomPermissions
+              ? modules.map((resource) => (
+                <div className="permission-row" key={resource.key}>
+                  <span>
+                    <strong>{resource.title}</strong>
+                    <small>{moduleGroups.find((group) => group.key === resource.groupKey)?.title}</small>
+                  </span>
+                  {(["view", "create", "update", "delete"] as const).map((action) => (
+                    <label className="permission-toggle" key={action}>
+                      {action[0].toUpperCase() + action.slice(1)}
+                      <input
+                        type="checkbox"
+                        checked={user.permissionMap?.[resource.key]?.includes(action) ?? false}
+                        disabled
+                        readOnly
+                      />
+                    </label>
+                  ))}
+                </div>
+              ))
+              : moduleGroups.map((group) => (
               <div className="permission-row" key={group.key}>
                 <span>
                   <strong>{group.title}</strong>
@@ -4025,7 +4087,7 @@ export default function NenoApp({
               </div>
             ))}
           </div>
-          {activeRole === "Super Administrator" && (
+          {isSuperAdmin && (
             <div className="modal-info">
               <ShieldCheck size={15} />
               <span>Super administrators retain full workspace access.</span>
@@ -4271,7 +4333,9 @@ export default function NenoApp({
                       <span
                         className={`role-pill ${person.status !== "active" ? "inactive" : ""}`}
                       >
-                        {person.role.replaceAll("_", " ")} · {person.status}
+                        {tenantRoleLabel(person.role, person.station_scope, person.station_id)}
+                        {person.station_name ? ` · ${person.station_name}` : ""}
+                        {" · "}{person.status}
                       </span>
                       {person.role === "station_agent" && (
                         <SearchableSelect
@@ -4326,7 +4390,9 @@ export default function NenoApp({
                         </span>
                       </div>
                       <span className="role-pill pending">
-                        {invite.tenant_role.replaceAll("_", " ")} · pending
+                        {tenantRoleLabel(invite.tenant_role, invite.station_scope, invite.station_id)}
+                        {invite.station_name ? ` · ${invite.station_name}` : ""}
+                        {" · pending"}
                       </span>
                       {(["tenant_owner", "admin"].includes(user.tenantRole) ||
                         isSuperAdmin) && (
@@ -4566,7 +4632,7 @@ export default function NenoApp({
             {!isStationAgent ? (
               <SearchableSelect
                 className="detail-status-select"
-                disabled={!canWriteOperations}
+                disabled={!hasModuleAction("Shipments & Consignments", ["update"])}
                 hideLabel
                 label="Update shipment status"
                 name={`shipment-status-${shipment.id}`}
@@ -4617,6 +4683,19 @@ export default function NenoApp({
         </section>
       );
     }
+    if ((activePage === "Overview" || activePage === "Command Centre")
+      && user.permissionMap !== null
+      && !(user.permissionMap["command-centre"]?.includes("view") ?? false)) {
+      return (
+        <section className="panel permission-denied">
+          <ShieldCheck size={24} />
+          <h1>Workspace access is limited</h1>
+          <p>
+            This account has no Command Centre access. Ask an organization administrator to configure your resource permissions.
+          </p>
+        </section>
+      );
+    }
     if (activePage === "Overview" || activePage === "Command Centre")
       return renderOverview();
     if (activePage === "Shipments" || activePage === "Shipments & Consignments")
@@ -4647,7 +4726,12 @@ export default function NenoApp({
     const permittedGroups = isSuperAdmin
       ? moduleGroups.map((group) => group.key)
       : (defaultRolePermissions[activeRole] ?? []);
-    if (!permittedGroups.includes(entry.groupKey)) {
+    const mayViewEntry = user.tenantRole === "admin"
+      || user.tenantRole === "tenant_owner"
+      || (user.permissionMap !== null
+        ? user.permissionMap[entry.key]?.includes("view") ?? false
+        : isSuperAdmin || permittedGroups.includes(entry.groupKey));
+    if (!mayViewEntry) {
       return (
         <section className="panel permission-denied">
           <ShieldCheck size={24} />
@@ -4687,21 +4771,18 @@ export default function NenoApp({
           manifests={manifests}
           deliveries={deliveries}
           canWrite={
-            isSuperAdmin ||
-            ((defaultRoleWritePermissions[activeRole] ?? []).includes(
-              entry.groupKey,
-            ) &&
-              (!isStationAgent ||
-                [
+            hasModuleWriteAccess(entry.title)
+              && (!isStationAgent
+                || [
                   "Dispatch & Manifests",
                   "Receivable",
                   "Collection",
                   "Inter-Station Transfers",
                   "Returns Management",
-                ].includes(entry.title)))
+                ].includes(entry.title))
           }
           activeRole={activeRole}
-          stationScoped={isStationAgent}
+          stationScoped={isStationScoped}
           currentStation={currentStation}
           stationAssignmentError={stationAssignmentError}
           vehicles={vehicles}
@@ -4730,12 +4811,8 @@ export default function NenoApp({
         stations={stations}
         shipments={shipments}
         manifests={manifests}
-        canWrite={
-          isSuperAdmin ||
-          (defaultRoleWritePermissions[activeRole] ?? []).includes(
-            entry.groupKey,
-          )
-        }
+        canWrite={hasModuleWriteAccess(entry.title)}
+        canManagePermissions={canManageTenantAccess}
         onCreate={(record) => saveModuleRecord(record, "POST")}
         onUpdate={(record) => saveModuleRecord(record, "PATCH")}
         onDelete={deleteModuleRecord}
@@ -4773,13 +4850,28 @@ export default function NenoApp({
     integrations: Zap,
     administration: ShieldCheck,
   };
-  const visibleNavGroups = moduleGroups.filter(
-    (group) =>
-      !group.standalone &&
-      (group.key !== "driver-workspace" || user.tenantRole === "driver") &&
-      (isSuperAdmin ||
-        (defaultRolePermissions[activeRole] ?? []).includes(group.key)),
-  );
+  const visibleNavGroups = moduleGroups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => {
+        const navModule = modules.find((module) =>
+          module.title === item && module.groupKey === group.key,
+        );
+        if (user.permissionMap === null) {
+          return isSuperAdmin || (defaultRolePermissions[activeRole] ?? []).includes(group.key);
+        }
+        if (user.tenantRole === "admin" && user.stationScope === "station") return true;
+        if (canManageTenantAccess) return true;
+        return navModule
+          ? user.permissionMap[navModule.key]?.includes("view") ?? false
+          : false;
+      }),
+    }))
+    .filter((group) =>
+      !group.standalone
+      && group.items.length > 0
+      && (group.key !== "driver-workspace" || user.tenantRole === "driver"),
+    );
   const canViewDevicePresence = isSuperAdmin
     || (["tenant_owner", "admin"].includes(user.tenantRole) && user.stationScope !== "station")
     || (["tenant_owner", "admin", "manager", "station_agent"].includes(user.tenantRole)
@@ -4831,7 +4923,7 @@ export default function NenoApp({
       <div
         className={`standalone-portal-page ${appearance.theme === "dark" ? "theme-dark" : ""}`}
       >
-        {isStationAgent && workspaceLoaded && !currentStation && (
+        {isStationScoped && workspaceLoaded && !currentStation && (
           <div className="form-message form-message-error" role="status">
             {stationAssignmentError ??
               "This station account is not assigned to a station. Ask a workspace administrator to assign one."}
@@ -4842,10 +4934,8 @@ export default function NenoApp({
           <ShipmentCreateModal
             stations={stations}
             isSubmitting={isShipmentSubmitting}
-            fixedOriginStation={
-              isStationAgent ? currentStation?.name : undefined
-            }
-            stationAssignmentRequired={isStationAgent && !currentStation}
+            fixedOriginStation={isStationScoped ? currentStation?.name : undefined}
+            stationAssignmentRequired={isStationScoped && !currentStation}
             onClose={() => setModal(null)}
             onSubmit={addShipment}
           />
@@ -5505,7 +5595,7 @@ export default function NenoApp({
               </span>
             ))}
           </nav>
-          {isStationAgent && workspaceLoaded && !currentStation && (
+          {isStationScoped && workspaceLoaded && !currentStation && (
             <div className="form-message form-message-error" role="status">
               {stationAssignmentError ??
                 "This station account is not assigned to a station. Ask a workspace administrator to assign one."}
@@ -5551,8 +5641,8 @@ export default function NenoApp({
         <ShipmentCreateModal
           stations={stations}
           isSubmitting={isShipmentSubmitting}
-          fixedOriginStation={isStationAgent ? currentStation?.name : undefined}
-          stationAssignmentRequired={isStationAgent && !currentStation}
+          fixedOriginStation={isStationScoped ? currentStation?.name : undefined}
+          stationAssignmentRequired={isStationScoped && !currentStation}
           onClose={() => setModal(null)}
           onSubmit={addShipment}
         />

@@ -3,7 +3,7 @@ import {
   type CashflowEntry,
   type KenyaStation,
 } from "../data/kenya";
-import { moduleByTitle } from "../data/module-catalog";
+import { moduleByKey, moduleByTitle } from "../data/module-catalog";
 import type { InventoryStockLevel, ModuleRecord } from "../data/module-records";
 import type {
   DeliveryAssignment,
@@ -13,6 +13,7 @@ import type {
 } from "../data/operations";
 import type { Notice } from "./workspace-types";
 import { hasTenantPermission, type TenantStationAssignment } from "./tenant-api";
+import { hasResourceAction } from "./tenant-permissions";
 import type { AuthenticatedUser } from "./auth";
 import type { Pool } from "pg";
 import { getMasterDatabase } from "./database";
@@ -588,21 +589,31 @@ export async function loadTenantWorkspace(
     }
   }
 
+  const canView = (title: string) => {
+    if (user.permissionMap === null) return true;
+    const key = moduleByTitle.get(title)?.key;
+    return key ? hasResourceAction(user, key, "view") === true : false;
+  };
+  const canViewFinance = (entry: CashflowEntry) =>
+    canView(entry.type === "Income" ? "Income" : "Expenses")
+    || canView("Financial Overview");
   return {
-    stations: driverScoped ? [] : stations,
-    shipments: driverScoped
-      ? shipments.filter((shipment) => manifestsResult.rows.some((manifest) =>
-        manifest.shipment_ids.includes(shipment.id)))
-      : shipments,
-    notices: driverScoped ? [] : notices,
-    moduleRecords: driverScoped ? [] : moduleRecords,
-    inventoryStockLevels: driverScoped ? [] : inventoryStockLevels,
-    cashflowEntries: driverScoped ? [] : cashflowEntries,
-    manifests,
-    deliveries: driverScoped ? [] : deliveries,
+    stations: driverScoped || !canView("All Stations") ? [] : stations,
+    shipments: driverScoped || !canView("Shipments & Consignments") ? [] : shipments,
+    notices: driverScoped || !canView("Notification Settings") ? [] : notices,
+    moduleRecords: driverScoped ? [] : moduleRecords.filter((record) =>
+      canView(moduleByKey.get(record.moduleKey)?.title ?? "")),
+    inventoryStockLevels: driverScoped || !canView("Station Stock") ? [] : inventoryStockLevels,
+    cashflowEntries: driverScoped ? [] : cashflowEntries.filter(canViewFinance),
+    manifests: !canView("Dispatch & Manifests")
+      ? []
+      : canView("Shipments & Consignments")
+        ? manifests
+        : manifests.map((manifest) => ({ ...manifest, shipmentIds: [] })),
+    deliveries: driverScoped || !canView("Deliveries") ? [] : deliveries,
     currentStation: driverScoped ? null : stationAssignment,
     stationAssignmentError: driverScoped ? null : stationAssignmentError,
-    vehicles: driverScoped ? [] : vehiclesResult.rows
+    vehicles: driverScoped || !canView("Vehicles") ? [] : vehiclesResult.rows
       .filter((row) => row.status === "active"
         && row.available
         && row.driver_employee_id

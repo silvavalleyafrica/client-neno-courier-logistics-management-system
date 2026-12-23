@@ -16,6 +16,7 @@ import {
   synchronizeInventoryStock,
 } from "@/app/lib/tenant-inventory";
 import { synchronizeAssetDisposal } from "@/app/lib/tenant-assets";
+import { isOrganizationAdministrator } from "@/app/lib/tenant-permissions";
 import {
   apiJson,
   handleApiError,
@@ -81,7 +82,32 @@ export async function PATCH(
     const moduleKey = requiredText(input.moduleKey, "Workspace", 100);
     const moduleEntry = moduleByKey.get(moduleKey);
     if (!moduleEntry || moduleEntry.standalone) throw new TenantApiError("Choose a supported staff workspace.");
+    if (recordId.startsWith("vehicle-")) {
+      if (moduleEntry.title !== "Vehicles") throw new TenantApiError("Record was not found.", 404);
+    } else {
+      const actualRecord = await apiContext.database.query<{ module_key: string }>(
+        "SELECT module_key FROM module_records WHERE id = $1",
+        [recordId],
+      );
+      if (!actualRecord.rows[0] || actualRecord.rows[0].module_key !== moduleKey) {
+        throw new TenantApiError("Record was not found.", 404);
+      }
+    }
     const fields = parseFields(input.fields ?? {});
+    if (moduleEntry.title === "Employees") {
+      const currentEmployee = await apiContext.database.query<{ fields: Record<string, string> }>(
+        "SELECT fields FROM module_records WHERE id = $1 AND module_key = $2",
+        [recordId, moduleKey],
+      );
+      if (!isOrganizationAdministrator(apiContext.user)) {
+        if (fields.accessPermissions !== undefined) {
+          throw new TenantApiError("Organization administrator access is required to set resource permissions.", 403);
+        }
+        if (currentEmployee.rows[0]?.fields.accessPermissions) {
+          fields.accessPermissions = currentEmployee.rows[0].fields.accessPermissions;
+        }
+      }
+    }
     if (apiContext.stationAssignment) {
       const current = await apiContext.database.query<{
         module_key: string;

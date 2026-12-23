@@ -11,6 +11,7 @@ import {
   validateSupplierInvoicePayment,
 } from "@/app/lib/tenant-supplier-invoice-payments";
 import { assignDriverToVehicle } from "@/app/lib/tenant-vehicle-assignments";
+import { isOrganizationAdministrator } from "@/app/lib/tenant-permissions";
 import { publishTenantPayment } from "@/app/lib/realtime";
 import {
   isInventoryMovementModule,
@@ -83,6 +84,11 @@ export async function POST(request: Request) {
       throw new TenantApiError("Choose a supported staff workspace.");
     }
     const fields = parseFields(input.fields ?? {});
+    if (moduleEntry.title === "Employees"
+      && fields.accessPermissions !== undefined
+      && !isOrganizationAdministrator(context.user)) {
+      throw new TenantApiError("Organization administrator access is required to set resource permissions.", 403);
+    }
     if (context.stationAssignment) {
       const target = fields.location || fields.station || (typeof input.location === "string" ? input.location : "");
       if (target.trim().toLowerCase() !== context.stationAssignment.name.toLowerCase()) {
@@ -161,8 +167,8 @@ export async function POST(request: Request) {
     let existingEmployeeId: string | null = null;
     if (moduleEntry.title === "Employees") {
       const { email } = employeeContactFields(fields);
-      const existing = await context.database.query<{ id: string }>(
-        `SELECT id
+      const existing = await context.database.query<{ id: string; fields: Record<string, string> }>(
+        `SELECT id, fields
          FROM module_records
          WHERE module_key = $1 AND created_by_user_id = $2
            AND LOWER(BTRIM(COALESCE(fields->>'email', ''))) = LOWER(BTRIM($3))
@@ -171,6 +177,10 @@ export async function POST(request: Request) {
         [moduleKey, context.user.id, email],
       );
       existingEmployeeId = existing.rows[0]?.id ?? null;
+      if (existing.rows[0] && !isOrganizationAdministrator(context.user)
+        && existing.rows[0].fields.accessPermissions) {
+        fields.accessPermissions = existing.rows[0].fields.accessPermissions;
+      }
       await assertUniqueEmployeeEmail(context.database, email, existingEmployeeId ?? undefined);
       employeeEmail = email.toLowerCase();
       if (existingEmployeeId) id = existingEmployeeId;

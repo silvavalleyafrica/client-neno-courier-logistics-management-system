@@ -9,6 +9,7 @@ import {
   getMasterDatabase,
   tenantDatabaseEnvKey,
 } from "./database";
+import { normalizeTenantPermissionMap } from "./tenant-permissions";
 
 export const sessionCookieName = "neno_session";
 const sessionLifetimeSeconds = 12 * 60 * 60;
@@ -36,6 +37,7 @@ export type AuthenticatedUser = {
   platformAccess: boolean;
   stationId: string | null;
   stationScope: "headquarters" | "station" | null;
+  permissionMap: Record<string, ("view" | "create" | "update" | "delete")[]> | null;
 };
 
 function derivePassword(password: string, salt: string) {
@@ -371,7 +373,8 @@ export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
        END AS "membershipStatus",
        s.platform_access AS "platformAccess",
        m.station_id AS "stationId",
-       m.station_scope AS "stationScope"
+       m.station_scope AS "stationScope",
+       m.permission_map AS "permissionMap"
      FROM auth_sessions s
      JOIN platform_users u ON u.id = s.user_id
      LEFT JOIN tenant_memberships m
@@ -388,7 +391,9 @@ export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
     [hashSessionToken(token)],
   );
   const user = result.rows[0];
-  return user ?? null;
+  if (!user) return null;
+  user.permissionMap = normalizeTenantPermissionMap(user.permissionMap);
+  return user;
 }
 
 export type PlatformTenantAccessResult =

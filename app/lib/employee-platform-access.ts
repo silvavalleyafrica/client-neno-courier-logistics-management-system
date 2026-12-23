@@ -9,7 +9,11 @@ import {
 } from "./invitations";
 import { resolveEmployeeStationId } from "./tenant-employees";
 import type { AuthenticatedUser } from "./auth";
-import { TenantApiError } from "./tenant-api";
+import { TenantApiError, withTenantTransaction } from "./tenant-api";
+import {
+  isOrganizationAdministrator,
+  normalizeTenantPermissionMap,
+} from "./tenant-permissions";
 
 export async function syncEmployeePlatformAccess(input: {
   request: Request;
@@ -20,23 +24,29 @@ export async function syncEmployeePlatformAccess(input: {
   fields: Record<string, string>;
 }): Promise<{ invited: boolean; active?: boolean; pending?: boolean }> {
   const enabled = input.fields.platformAccess === "true";
-  const isAdministrator = input.user.systemRole === "super_admin"
-    || (["tenant_owner", "admin"].includes(input.user.tenantRole) && !input.user.stationId);
+  const isAdministrator = isOrganizationAdministrator(input.user);
   const master = getMasterDatabase();
   const current = await master.query<{
     id: string;
     role: string;
     station_id: string | null;
     status: string;
+    permission_map: Record<string, string[]> | null;
   }>(
-    `SELECT membership.user_id AS id, membership.role, membership.station_id, membership.status
+    `SELECT membership.user_id AS id, membership.role, membership.station_id,
+            membership.status, membership.permission_map
      FROM tenant_memberships membership
      JOIN platform_users user_account ON user_account.id = membership.user_id
      WHERE membership.tenant_id = $1 AND LOWER(user_account.email) = LOWER($2)`,
     [input.user.tenantId, input.email],
   );
-  const pending = await master.query<{ id: string; tenant_role: string; station_id: string | null }>(
-    `SELECT id, tenant_role, station_id
+  const pending = await master.query<{
+    id: string;
+    tenant_role: string;
+    station_id: string | null;
+    permission_map: Record<string, string[]> | null;
+  }>(
+    `SELECT id, tenant_role, station_id, permission_map
      FROM platform_invitations
      WHERE tenant_id = $1 AND LOWER(email) = LOWER($2)
        AND invitation_type = 'tenant_member' AND accepted_at IS NULL
@@ -50,6 +60,15 @@ export async function syncEmployeePlatformAccess(input: {
      ORDER BY created_at DESC LIMIT 1`,
     [input.user.tenantId, input.employeeId],
   );
+  if (!isAdministrator && input.fields.accessPermissions !== undefined) {
+    const requestedMap = normalizeTenantPermissionMap(JSON.parse(input.fields.accessPermissions));
+    const currentMap = normalizeTenantPermissionMap(
+      current.rows[0]?.permission_map ?? pending.rows[0]?.permission_map ?? null,
+    );
+    if (JSON.stringify(requestedMap) !== JSON.stringify(currentMap)) {
+      throw new TenantApiError("Organization administrator access is required to change resource permissions.", 403);
+    }
+  }
 
   if (!enabled) {
     if (!isAdministrator) {
@@ -116,18 +135,27 @@ export async function syncEmployeePlatformAccess(input: {
     getTenantDatabase(input.user.tenantSlug),
     input.fields.location || "",
   );
-
+  const submittedPermissionMap = input.fields.accessPermissions === undefined
+    ? undefined
+    : normalizeTenantPermissionMap(JSON.parse(input.fields.accessPermissions));
+  const permissionMap = role === "admin"
+    ? null
+    : submittedPermissionMap
+      ?? normalizeTenantPermissionMap(current.rows[0]?.permission_map ?? pending.rows[0]?.permission_map ?? null);
   if (!isAdministrator) {
     if (pending.rows[0] && pending.rows[0].tenant_role === role
-      && pending.rows[0].station_id === stationId) return { invited: false, pending: true };
+      && pending.rows[0].station_id === stationId
+      && JSON.stringify(pending.rows[0].permission_map) === JSON.stringify(permissionMap)) return { invited: false, pending: true };
     if (current.rows[0]?.status === "active" && current.rows[0].role === role
-      && current.rows[0].station_id === stationId) return { invited: false, active: true };
+      && current.rows[0].station_id === stationId
+      && JSON.stringify(current.rows[0].permission_map) === JSON.stringify(permissionMap)) return { invited: false, active: true };
     throw new TenantApiError("Workspace administrator access is required to change platform access.", 403);
   }
 
   if (pending.rows[0]
     && pending.rows[0].tenant_role === role
-    && pending.rows[0].station_id === stationId) {
+    && pending.rows[0].station_id === stationId
+    && JSON.stringify(pending.rows[0].permission_map) === JSON.stringify(permissionMap)) {
     return { invited: false, pending: true };
   }
   if (pending.rows[0]) {
@@ -135,13 +163,28 @@ export async function syncEmployeePlatformAccess(input: {
   }
 
   if (current.rows[0]?.status === "active") {
-    await master.query(
-      `UPDATE tenant_memberships
-       SET role = $3, station_id = $4,
-           station_scope = CASE WHEN $4::UUID IS NULL THEN 'headquarters' ELSE 'station' END
-       WHERE user_id = $1 AND tenant_id = $2`,
-      [current.rows[0].id, input.user.tenantId, role, stationId],
-    );
+    await withTenantTransaction(master, async (client) => {
+      await client.query(
+        `UPDATE tenant_memberships
+         SET role = $3, station_id = $4,
+             station_scope = CASE WHEN $4::UUID IS NULL THEN 'headquarters' ELSE 'station' END,
+             permission_map = $5
+         WHERE user_id = $1 AND tenant_id = $2`,
+        [current.rows[0].id, input.user.tenantId, role, stationId, permissionMap],
+      );
+      await client.query(
+        `INSERT INTO platform_audit_events
+           (id, actor_user_id, tenant_id, event_type, entity_type, entity_id, details)
+         VALUES ($1, $2, $3, 'tenant.membership.access_updated', 'platform_user', $4, $5::JSONB)`,
+        [
+          randomUUID(),
+          input.user.id,
+          input.user.tenantId,
+          current.rows[0].id,
+          JSON.stringify({ role, stationId, stationScope: stationId ? "station" : "headquarters", permissionMap }),
+        ],
+      );
+    });
     if (!linkedSeat.rows[0]) {
       await master.query(
         `UPDATE tenant_seats SET employee_id = $3
@@ -196,6 +239,7 @@ export async function syncEmployeePlatformAccess(input: {
     stationId,
     stationScope: stationId ? "station" : "headquarters",
     employeeId: input.employeeId,
+    permissionMap,
   });
   if (!result.created) throw new TenantApiError("This organization cannot invite platform users.", 409);
   try {

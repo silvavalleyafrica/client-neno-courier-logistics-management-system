@@ -12570,6 +12570,82 @@ body {
   font-size: 12px;
   line-height: 1.45;
 }
+.employee-access-role-field {
+  display: grid;
+  gap: 7px;
+}
+.employee-access-role-field .form-field-hint {
+  margin: 0;
+  color: #69788f;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.employee-resource-permissions {
+  display: grid;
+  gap: 10px;
+  margin: 0 24px 20px;
+  padding: 16px;
+  border: 1px solid #dce5ef;
+  border-radius: 12px;
+  background: #f7faff;
+}
+.employee-resource-permissions h3 {
+  margin: 0 0 4px;
+  color: #233149;
+  font-size: 14px;
+}
+.employee-resource-permissions p {
+  margin: 0;
+  color: #69788f;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.employee-resource-permissions details {
+  border-top: 1px solid #e1e8f0;
+  padding-top: 8px;
+}
+.employee-resource-permissions summary {
+  color: #34445c;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 650;
+}
+.employee-resource-permission-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+  padding-top: 10px;
+}
+.employee-resource-permission-list fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid #e1e8f0;
+  border-radius: 8px;
+  background: #fff;
+}
+.employee-resource-permission-list legend {
+  max-width: 100%;
+  padding: 0 3px;
+  color: #34445c;
+  font-size: 11px;
+  font-weight: 600;
+}
+.employee-resource-permission-list label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #526178;
+  font-size: 11px;
+}
+.employee-resource-permission-list input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+}
 .employee-form-label-row {
   display: flex;
   align-items: center;

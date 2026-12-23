@@ -1,6 +1,12 @@
 import { getCurrentUser, type AuthenticatedUser } from "./auth";
 import { getTenantDatabase } from "./database";
 import type { Pool, PoolClient } from "pg";
+import { moduleByTitle } from "@/app/data/module-catalog";
+import {
+  actionForRequest,
+  hasResourceAction,
+  resourceForRequest,
+} from "./tenant-permissions";
 
 export type TenantPermission =
   | "workspace:read"
@@ -85,6 +91,29 @@ export function hasTenantPermission(
   if (user.systemRole === "super_admin" || elevatedRoles.has(user.tenantRole)) {
     return true;
   }
+  if (user.permissionMap !== null) {
+    if (permission === "workspace:read") return true;
+    if (permission === "finance:read") {
+      return ["Financial Overview", "Income", "Expenses"].some((title) => {
+        const resource = moduleByTitle.get(title)?.key;
+        return resource ? user.permissionMap?.[resource]?.includes("view") : false;
+      });
+    }
+    const resourceByPermission: Partial<Record<TenantPermission, string>> = {
+      "shipments:write": "Shipments & Consignments",
+      "stations:write": "All Stations",
+      "manifests:write": "Dispatch & Manifests",
+      "deliveries:write": "Deliveries",
+      "finance:write": "Financial Overview",
+      "notifications:write": "Notification Settings",
+    };
+    const title = resourceByPermission[permission];
+    const resource = title ? moduleByTitle.get(title)?.key : undefined;
+    const writeActions = ["create", "update", "delete"] as const;
+    return resource
+      ? writeActions.some((action) => user.permissionMap?.[resource]?.includes(action))
+      : false;
+  }
   return rolePermissions[user.tenantRole]?.has(permission) ?? false;
 }
 
@@ -128,11 +157,42 @@ export async function requireTenantApiContext(
     }
   }
 
-  if (!hasTenantPermission(user, permission)) {
-    return apiJson({ error: "You do not have permission to perform this action." }, 403);
-  }
-
   const database = getTenantDatabase(user.tenantSlug);
+  if (user.permissionMap === null) {
+    if (!hasTenantPermission(user, permission)) {
+      return apiJson({ error: "You do not have permission to perform this action." }, 403);
+    }
+  } else if (new URL(request.url).pathname !== "/api/tenant/workspace") {
+    const resource = await resourceForRequest(request, database);
+    let action = actionForRequest(request);
+    if (request.method === "POST"
+      && new URL(request.url).pathname === "/api/tenant/modules"
+      && resource === moduleByTitle.get("Employees")?.key) {
+      try {
+        const body = await request.clone().json() as {
+          fields?: { email?: unknown };
+        };
+        if (typeof body.fields?.email === "string") {
+          const existing = await database.query<{ id: string }>(
+            `SELECT id FROM module_records
+             WHERE module_key = $1 AND created_by_user_id = $2
+               AND LOWER(fields->>'email') = LOWER($3)
+             LIMIT 1`,
+            [resource, user.id, body.fields.email.trim()],
+          );
+          if (existing.rows[0]) action = "update";
+        }
+      } catch {
+        return apiJson({ error: "The request body must contain valid JSON." }, 400);
+      }
+    }
+    const resourcePermission = resource
+      ? hasResourceAction(user, resource, action)
+      : false;
+    if (resourcePermission !== true) {
+      return apiJson({ error: "You do not have permission to perform this action." }, 403);
+    }
+  }
   let stationAssignment: TenantStationAssignment | null = null;
   let stationAssignmentError: string | null = null;
 

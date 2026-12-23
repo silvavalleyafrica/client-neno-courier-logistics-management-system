@@ -15,14 +15,15 @@ import {
   withTenantTransaction,
 } from "@/app/lib/tenant-api";
 import { isSameOriginRequest } from "@/app/lib/request-security";
+import { isOrganizationAdministrator } from "@/app/lib/tenant-permissions";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   const context = await requireTenantApiContext(request, "workspace:read");
   if (context instanceof Response) return context;
-  if (context.user.tenantRole === "driver") {
-    return apiJson({ error: "Driver accounts cannot view workspace team records." }, 403);
+  if (!isOrganizationAdministrator(context.user)) {
+    return apiJson({ error: "Organization administrator access is required to manage team access." }, 403);
   }
   try {
     const team = await listTenantTeam(context.user.tenantId);
@@ -59,12 +60,26 @@ export async function GET(request: Request) {
     const assignmentByUser = new Map(
       assignments.rows.map((assignment) => [assignment.user_id, assignment]),
     );
+    const membershipStationIds = [...team.members.map((member) => member.station_id),
+      ...team.invitations.map((invitation) => invitation.station_id)]
+      .filter((stationId): stationId is string => Boolean(stationId));
+    const membershipStations = await context.database.query<{ id: string; name: string }>(
+      "SELECT id, name FROM stations WHERE id = ANY($1::UUID[])",
+      [membershipStationIds],
+    );
+    const stationNames = new Map(membershipStations.rows.map((station) => [station.id, station.name]));
     return apiJson({
       ...team,
       members: team.members.map((member) => ({
         ...member,
-        station_id: assignmentByUser.get(member.id)?.station_id ?? null,
-        station_name: assignmentByUser.get(member.id)?.station_name ?? null,
+        station_id: member.station_id ?? assignmentByUser.get(member.id)?.station_id ?? null,
+        station_name: (member.station_id ? stationNames.get(member.station_id) : null)
+          ?? assignmentByUser.get(member.id)?.station_name
+          ?? null,
+      })),
+      invitations: team.invitations.map((invitation) => ({
+        ...invitation,
+        station_name: invitation.station_id ? stationNames.get(invitation.station_id) ?? null : null,
       })),
     });
   } catch (error) {
@@ -79,10 +94,8 @@ export async function PATCH(request: Request) {
   }
   const context = await requireTenantApiContext(request, "workspace:read");
   if (context instanceof Response) return context;
-  if (context.stationAssignment) return apiJson({ error: "Station-scoped accounts cannot manage workspace-wide team assignments." }, 403);
-  if (!["tenant_owner", "admin"].includes(context.user.tenantRole)
-    && context.user.systemRole !== "super_admin") {
-    return apiJson({ error: "Workspace administrator access is required to assign station staff." }, 403);
+  if (!isOrganizationAdministrator(context.user)) {
+    return apiJson({ error: "Organization administrator access is required to assign station staff." }, 403);
   }
 
   const body = await readJsonBody(request, 5_000);
@@ -118,6 +131,28 @@ export async function PATCH(request: Request) {
       }
     }
 
+    const master = getMasterDatabase();
+    await withTenantTransaction(master, async (client) => {
+      await client.query(
+        `UPDATE tenant_memberships
+         SET station_id = $3,
+             station_scope = CASE WHEN $3::UUID IS NULL THEN NULL ELSE 'station' END
+         WHERE user_id = $1 AND tenant_id = $2`,
+        [userId, context.user.tenantId, stationId],
+      );
+      await client.query(
+        `INSERT INTO platform_audit_events
+           (id, actor_user_id, tenant_id, event_type, entity_type, entity_id, details)
+         VALUES ($1, $2, $3, 'tenant.membership.station_assigned', 'platform_user', $4, $5::JSONB)`,
+        [
+          randomUUID(),
+          context.user.id,
+          context.user.tenantId,
+          userId,
+          JSON.stringify({ stationId, stationScope: stationId ? "station" : null }),
+        ],
+      );
+    });
     await withTenantTransaction(context.database, async (client) => {
       await client.query(
         "DELETE FROM station_staff WHERE platform_user_id = $1",
@@ -131,13 +166,6 @@ export async function PATCH(request: Request) {
         );
       }
     });
-    await getMasterDatabase().query(
-      `UPDATE tenant_memberships
-       SET station_id = $3,
-           station_scope = CASE WHEN $3::UUID IS NULL THEN NULL ELSE 'station' END
-       WHERE user_id = $1 AND tenant_id = $2`,
-      [userId, context.user.tenantId, stationId],
-    );
 
     return apiJson({ success: true, stationId, stationName });
   } catch (error) {
@@ -152,10 +180,8 @@ export async function POST(request: Request) {
   }
   const context = await requireTenantApiContext(request, "workspace:read");
   if (context instanceof Response) return context;
-  if (context.stationAssignment) return apiJson({ error: "Station-scoped accounts cannot invite workspace-wide team members." }, 403);
-  if (!["tenant_owner", "admin"].includes(context.user.tenantRole)
-    && context.user.systemRole !== "super_admin") {
-    return apiJson({ error: "Workspace administrator access is required to invite team members." }, 403);
+  if (!isOrganizationAdministrator(context.user)) {
+    return apiJson({ error: "Organization administrator access is required to invite team members." }, 403);
   }
 
   const body = await readJsonBody(request, 10_000);
@@ -183,6 +209,7 @@ export async function POST(request: Request) {
     tenantId: context.user.tenantId,
     tenantRole: tenantRole as (typeof tenantInvitationRoles)[number],
     invitedByUserId: context.user.id,
+    stationScope: tenantRole === "admin" ? "headquarters" : null,
   });
   if (!result.created) {
     return apiJson({ error: "This organization is not active and cannot invite members." }, 409);
@@ -218,10 +245,8 @@ export async function DELETE(request: Request) {
   }
   const context = await requireTenantApiContext(request, "workspace:read");
   if (context instanceof Response) return context;
-  if (context.stationAssignment) return apiJson({ error: "Station-scoped accounts cannot revoke workspace invitations." }, 403);
-  if (!["tenant_owner", "admin"].includes(context.user.tenantRole)
-    && context.user.systemRole !== "super_admin") {
-    return apiJson({ error: "Workspace administrator access is required to revoke invitations." }, 403);
+  if (!isOrganizationAdministrator(context.user)) {
+    return apiJson({ error: "Organization administrator access is required to revoke invitations." }, 403);
   }
   const body = await readJsonBody(request, 5_000);
   if ("error" in body) return body.error;

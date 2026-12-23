@@ -73,11 +73,41 @@ async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
     credentials: "same-origin",
     signal,
   });
-  const result = await response.json() as T & { error?: string };
-  if (!response.ok) {
-    throw new Error(result.error ?? "The request could not be completed.");
+  const responseText = await response.text();
+  let result: unknown;
+
+  if (responseText.trim()) {
+    try {
+      result = JSON.parse(responseText);
+    } catch {
+      throw new Error(
+        response.ok
+          ? "The server returned an invalid response. Please try again."
+          : `The request could not be completed (HTTP ${response.status}).`,
+      );
+    }
+  } else if (response.ok) {
+    throw new Error(
+      `The server returned an empty response (HTTP ${response.status}). Please try again.`,
+    );
+  } else {
+    throw new Error(
+      `The request could not be completed (HTTP ${response.status}).`,
+    );
   }
-  return result;
+
+  if (!response.ok) {
+    const apiError =
+      typeof result === "object" && result !== null && "error" in result
+        ? result.error
+        : undefined;
+    throw new Error(
+      typeof apiError === "string" && apiError.trim()
+        ? apiError
+        : `The request could not be completed (HTTP ${response.status}).`,
+    );
+  }
+  return result as T;
 }
 
 function SessionProvider({ children }: { children: ReactNode }) {
@@ -173,11 +203,29 @@ function AppLoading({ label = "Loading Cargo360" }: { label?: string }) {
 function SessionFailure() {
   const { error, refresh } = useSession();
   return (
-    <main className="auth-page">
-      <section className="auth-card">
-        <div className="auth-brand"><span className="auth-brand-mark">C</span><span>Cargo360<small>BY SILVA VALLEY TECHNOLOGIES</small></span></div>
-        <p className="auth-form-error" role="alert">{error}</p>
-        <button className="auth-submit" onClick={() => void refresh()}>Retry</button>
+    <main className="auth-page session-failure-page">
+      <section className="auth-card session-failure-card" aria-labelledby="session-failure-title">
+        <Brand />
+        <div className="session-failure-heading">
+          <span className="session-failure-icon">
+            <ShieldX size={20} />
+          </span>
+          <span className="auth-kicker">CONNECTION ISSUE</span>
+          <h1 id="session-failure-title">Cargo360 couldn’t load</h1>
+          <p>
+            We couldn’t verify your session with the server. Check your
+            connection and try again.
+          </p>
+        </div>
+        <p className="session-failure-message" role="alert">
+          {error}
+        </p>
+        <button className="auth-submit" onClick={() => void refresh()}>
+          Try again
+        </button>
+        <p className="session-failure-help">
+          If the problem continues, contact your workspace administrator.
+        </p>
       </section>
     </main>
   );

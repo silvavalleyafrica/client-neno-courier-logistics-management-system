@@ -63,7 +63,7 @@ export default function ModalShell({
             {children}
           </div>
         </div>
-        {footer && <footer className={`modal-shell-footer flex-none border-t border-app-border bg-white px-6 pb-[18px] pt-3.5 max-[560px]:px-[18px] max-[560px]:pb-4 max-[560px]:pt-3 dark:border-neutral-800 dark:bg-neutral-950 ${footerClassName}`}>{footer}</footer>}
+        {footer && <footer className={`modal-shell-footer flex-none border-t border-app-border bg-white p-2 dark:border-neutral-800 dark:bg-neutral-950 ${footerClassName}`}>{footer}</footer>}
         {overlay}
       </section>
     </div>

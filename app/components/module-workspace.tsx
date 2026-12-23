@@ -7,9 +7,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock3,
-  Download,
   Eye,
   FileText,
+  Filter,
   MapPin,
   MoreHorizontal,
   Package,
@@ -19,8 +19,21 @@ import {
   Users,
 } from "lucide-react";
 import { getCountries, parsePhoneNumberFromString } from "libphonenumber-js";
-import { FormEvent, useMemo, useRef, useState } from "react";
-import { ModuleEntry, moduleByKey, moduleByTitle } from "../data/module-catalog";
+import type { Range, RangeKeyDict, StaticRange } from "react-date-range";
+import {
+  FormEvent,
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  ModuleEntry,
+  moduleByKey,
+  moduleByTitle,
+} from "../data/module-catalog";
 import type { CashflowEntry, KenyaStation } from "../data/kenya";
 import { SearchableSelect, phoneCountryOptions } from "./shipment-create-modal";
 import ModalShell from "./modal-shell";
@@ -31,10 +44,21 @@ import {
   type ModuleFormField,
   type ModuleRecord,
 } from "../data/module-records";
-import { DispatchManifest, shipmentStatuses, Shipment } from "../data/operations";
+import {
+  DispatchManifest,
+  shipmentStatuses,
+  Shipment,
+} from "../data/operations";
 import { formatKenyanCurrency, formatKenyanDateTime } from "../data/kenya";
 import DataTable, { TableEmptyState } from "./data-table";
 import StatCard from "./stat-card";
+import ExportMenu from "./export-menu";
+
+const FinancialDateRangePicker = lazy(() =>
+  import("react-date-range").then((module) => ({
+    default: module.DateRangePicker,
+  })),
+);
 
 type Props = {
   module: ModuleEntry;
@@ -64,9 +88,9 @@ const internalRecordFieldKeys = new Set(["previousAssetStatus"]);
 
 function recordStationName(record: ModuleRecord) {
   return (
-    record.fields.station?.trim()
-    || record.fields.location?.trim()
-    || record.location.trim()
+    record.fields.station?.trim() ||
+    record.fields.location?.trim() ||
+    record.location.trim()
   );
 }
 
@@ -80,9 +104,11 @@ function recordBelongsToStation(record: ModuleRecord, stationName: string) {
 
 function recordMatchesStationScope(record: ModuleRecord, stationName: string) {
   const recordStation = recordStationName(record);
-  return !recordStation
-    || recordStation.toLowerCase() === "network-wide"
-    || recordBelongsToStation(record, stationName);
+  return (
+    !recordStation ||
+    recordStation.toLowerCase() === "network-wide" ||
+    recordBelongsToStation(record, stationName)
+  );
 }
 
 type ShipmentRevenueRow = {
@@ -92,25 +118,32 @@ type ShipmentRevenueRow = {
   paymentSource: string;
 };
 
-function paidShipmentRevenue(shipments: Shipment[], records: ModuleRecord[]): ShipmentRevenueRow[] {
+function paidShipmentRevenue(
+  shipments: Shipment[],
+  records: ModuleRecord[],
+): ShipmentRevenueRow[] {
   const invoiceModuleKey = moduleByTitle.get("Invoices")?.key;
   const paymentModuleKey = moduleByTitle.get("Payments")?.key;
   const invoicesByWaybill = new Map<string, ModuleRecord>();
   const verifiedPaymentsByInvoice = new Map<string, number>();
 
   for (const record of records) {
-    if (record.moduleKey === invoiceModuleKey && record.fields.waybill?.trim()) {
+    if (
+      record.moduleKey === invoiceModuleKey &&
+      record.fields.waybill?.trim()
+    ) {
       invoicesByWaybill.set(record.fields.waybill.trim().toUpperCase(), record);
     }
     if (
-      record.moduleKey === paymentModuleKey
-      && record.status.toLowerCase() === "verified"
-      && record.fields.invoiceId?.trim()
+      record.moduleKey === paymentModuleKey &&
+      record.status.toLowerCase() === "verified" &&
+      record.fields.invoiceId?.trim()
     ) {
       const invoiceId = record.fields.invoiceId.trim();
       verifiedPaymentsByInvoice.set(
         invoiceId,
-        (verifiedPaymentsByInvoice.get(invoiceId) ?? 0) + Number(record.amount || record.fields.amount || 0),
+        (verifiedPaymentsByInvoice.get(invoiceId) ?? 0) +
+          Number(record.amount || record.fields.amount || 0),
       );
     }
   }
@@ -118,41 +151,51 @@ function paidShipmentRevenue(shipments: Shipment[], records: ModuleRecord[]): Sh
   return shipments.flatMap((shipment) => {
     const invoice = invoicesByWaybill.get(shipment.id.trim().toUpperCase());
     const verifiedAmount = invoice
-      ? verifiedPaymentsByInvoice.get(invoice.id) ?? 0
+      ? (verifiedPaymentsByInvoice.get(invoice.id) ?? 0)
       : 0;
     const invoiceAmount = invoice
       ? Number(invoice.amount || invoice.fields.total || 0)
       : 0;
-    const manuallyPaid = shipment.paymentStatus?.toLowerCase().startsWith("paid") ?? false;
+    const manuallyPaid =
+      shipment.paymentStatus?.toLowerCase().startsWith("paid") ?? false;
     const invoiceMarkedPaid = invoice
-      ? ["paid", "paid — manually recorded"].includes(invoice.status.toLowerCase())
-        || invoice.fields.paymentStatus?.toLowerCase().startsWith("paid") === true
+      ? ["paid", "paid — manually recorded"].includes(
+          invoice.status.toLowerCase(),
+        ) ||
+        invoice.fields.paymentStatus?.toLowerCase().startsWith("paid") === true
       : false;
-    const verifiedInvoicePaid = invoiceAmount > 0 && verifiedAmount >= invoiceAmount;
+    const verifiedInvoicePaid =
+      invoiceAmount > 0 && verifiedAmount >= invoiceAmount;
 
     if (manuallyPaid) {
-      return [{
-        shipment,
-        amount: shipment.amount,
-        station: shipmentStationName(shipment),
-        paymentSource: "Manually recorded",
-      }];
+      return [
+        {
+          shipment,
+          amount: shipment.amount,
+          station: shipmentStationName(shipment),
+          paymentSource: "Manually recorded",
+        },
+      ];
     }
     if (verifiedInvoicePaid) {
-      return [{
-        shipment,
-        amount: verifiedAmount,
-        station: shipmentStationName(shipment),
-        paymentSource: "Verified invoice payment",
-      }];
+      return [
+        {
+          shipment,
+          amount: verifiedAmount,
+          station: shipmentStationName(shipment),
+          paymentSource: "Verified invoice payment",
+        },
+      ];
     }
     if (invoiceMarkedPaid) {
-      return [{
-        shipment,
-        amount: invoiceAmount || shipment.amount,
-        station: shipmentStationName(shipment),
-        paymentSource: "Invoice marked paid",
-      }];
+      return [
+        {
+          shipment,
+          amount: invoiceAmount || shipment.amount,
+          station: shipmentStationName(shipment),
+          paymentSource: "Invoice marked paid",
+        },
+      ];
     }
     return [];
   });
@@ -162,7 +205,9 @@ function toCsv(records: ModuleRecord[]) {
   const fieldKeys = Array.from(
     new Set(
       records.flatMap((record) =>
-        Object.keys(record.fields).filter((key) => !internalRecordFieldKeys.has(key)),
+        Object.keys(record.fields).filter(
+          (key) => !internalRecordFieldKeys.has(key),
+        ),
       ),
     ),
   );
@@ -211,14 +256,17 @@ function StationPerformanceSummary({
   const [query, setQuery] = useState("");
   const [stationStatusFilter, setStationStatusFilter] = useState("all");
   const stationMetrics = stations.map((station) => {
-    const stationShipments = shipments.filter((shipment) => shipment.station === station.name);
+    const stationShipments = shipments.filter(
+      (shipment) => shipment.station === station.name,
+    );
     const activeParcels = stationShipments.filter(
-      (shipment) => !["Delivered", "Cancelled", "Returned"].includes(shipment.status),
+      (shipment) =>
+        !["Delivered", "Cancelled", "Returned"].includes(shipment.status),
     ).length;
     const assignedStaff = employees.filter(
       (employee) =>
-        employee.status.toLowerCase() === "active"
-        && (employee.fields.location || employee.location).trim() === station.name,
+        employee.status.toLowerCase() === "active" &&
+        (employee.fields.location || employee.location).trim() === station.name,
     ).length;
 
     return {
@@ -226,52 +274,91 @@ function StationPerformanceSummary({
       activeParcels,
       assignedStaff,
       awaitingCollection: stationShipments.filter(
-        (shipment) => shipment.status === "At pickup station" || shipment.status === "Awaiting collection",
+        (shipment) =>
+          shipment.status === "At pickup station" ||
+          shipment.status === "Awaiting collection",
       ).length,
       collectedToday: stationShipments.filter(
         (shipment) =>
-          shipment.status === "Delivered" && shipment.events[0]?.time.startsWith("Today"),
+          shipment.status === "Delivered" &&
+          shipment.events[0]?.time.startsWith("Today"),
       ).length,
-      occupancy: station.capacity > 0
-        ? Math.min(100, Math.round((activeParcels / station.capacity) * 100))
-        : 0,
+      occupancy:
+        station.capacity > 0
+          ? Math.min(100, Math.round((activeParcels / station.capacity) * 100))
+          : 0,
     };
   });
-  const activeStationCount = stations.filter((station) => station.status !== "Closed").length;
-  const totalActiveParcels = stationMetrics.reduce((total, metric) => total + metric.activeParcels, 0);
+  const activeStationCount = stations.filter(
+    (station) => station.status !== "Closed",
+  ).length;
+  const totalActiveParcels = stationMetrics.reduce(
+    (total, metric) => total + metric.activeParcels,
+    0,
+  );
   const totalAwaitingCollection = stationMetrics.reduce(
     (total, metric) => total + metric.awaitingCollection,
     0,
   );
-  const totalCapacity = stations.reduce((total, station) => total + station.capacity, 0);
-  const networkOccupancy = totalCapacity > 0
-    ? Math.round((totalActiveParcels / totalCapacity) * 1000) / 10
-    : 0;
+  const totalCapacity = stations.reduce(
+    (total, station) => total + station.capacity,
+    0,
+  );
+  const networkOccupancy =
+    totalCapacity > 0
+      ? Math.round((totalActiveParcels / totalCapacity) * 1000) / 10
+      : 0;
   const filteredStationMetrics = stationMetrics.filter(({ station }) => {
-    const searchText = `${station.name} ${station.location} ${station.code ?? ""}`.toLowerCase();
-    return searchText.includes(query.trim().toLowerCase())
-      && (stationStatusFilter === "all" || station.status === stationStatusFilter);
+    const searchText =
+      `${station.name} ${station.location} ${station.code ?? ""}`.toLowerCase();
+    return (
+      searchText.includes(query.trim().toLowerCase()) &&
+      (stationStatusFilter === "all" || station.status === stationStatusFilter)
+    );
   });
 
   function exportRows() {
     const rows = [
-      ["Station", "Location", "Status", "Active parcels", "Awaiting collection", "Collected today", "Assigned staff", "Capacity", "Occupancy"],
-      ...filteredStationMetrics.map(({ station, activeParcels, awaitingCollection, collectedToday, assignedStaff, occupancy }) => [
-        station.name,
-        station.location,
-        station.status,
-        String(activeParcels),
-        String(awaitingCollection),
-        String(collectedToday),
-        String(assignedStaff),
-        String(station.capacity),
-        `${occupancy}%`,
-      ]),
+      [
+        "Station",
+        "Location",
+        "Status",
+        "Active parcels",
+        "Awaiting collection",
+        "Collected today",
+        "Assigned staff",
+        "Capacity",
+        "Occupancy",
+      ],
+      ...filteredStationMetrics.map(
+        ({
+          station,
+          activeParcels,
+          awaitingCollection,
+          collectedToday,
+          assignedStaff,
+          occupancy,
+        }) => [
+          station.name,
+          station.location,
+          station.status,
+          String(activeParcels),
+          String(awaitingCollection),
+          String(collectedToday),
+          String(assignedStaff),
+          String(station.capacity),
+          `${occupancy}%`,
+        ],
+      ),
     ];
     const csv = rows
-      .map((row) => row.map((value) => `"${value.replaceAll('"', '""')}"`).join(","))
+      .map((row) =>
+        row.map((value) => `"${value.replaceAll('"', '""')}"`).join(","),
+      )
       .join("\r\n");
-    const href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const href = URL.createObjectURL(
+      new Blob([csv], { type: "text/csv;charset=utf-8" }),
+    );
     const link = document.createElement("a");
     link.href = href;
     link.download = `${module.key}-station-report.csv`;
@@ -286,30 +373,72 @@ function StationPerformanceSummary({
     <>
       <div className="welcome-row page-title-row module-title-row">
         <div>
-          <p className="eyebrow">{module.groupTitle} / {module.title}</p>
+          <p className="eyebrow">
+            {module.groupTitle} / {module.title}
+          </p>
           <h1>{module.title}</h1>
           <p className="page-intro">{descriptionFor(module)}</p>
         </div>
         <div className="toolbar-actions">
-          <button className="button button-outline" onClick={() => window.print()}>
-            <FileText size={15} /> Print
-          </button>
-          <button className="button button-outline" onClick={exportRows}>
-            <Download size={15} /> Export CSV
-          </button>
+          <ExportMenu filename="station-reports" onExportCSV={exportRows} />
         </div>
       </div>
       <section className="metrics-grid">
-        <StatCard icon={Building2} tone="blue" tag="Network" label="Active stations" value={activeStationCount} unit="stations" caption="Not marked closed" href="#station-performance-table" />
-        <StatCard icon={Package} tone="purple" tag="Current" label="Active parcels" value={totalActiveParcels} unit="parcels" caption="Linked to station locations" href="#station-performance-table" />
-        <StatCard icon={Clock3} tone="orange" tag="Pickup" label="Awaiting collection" value={totalAwaitingCollection} unit="parcels" caption="At pickup stations" href="#station-performance-table" />
-        <StatCard icon={MapPin} tone="green" tag="Capacity" label="Network occupancy" value={`${networkOccupancy}%`} caption="Active parcels against total capacity" href="#station-performance-table" />
+        <StatCard
+          icon={Building2}
+          tone="blue"
+          tag="Network"
+          label="Active stations"
+          value={activeStationCount}
+          unit="stations"
+          caption="Not marked closed"
+          href="#station-performance-table"
+        />
+        <StatCard
+          icon={Package}
+          tone="purple"
+          tag="Current"
+          label="Active parcels"
+          value={totalActiveParcels}
+          unit="parcels"
+          caption="Linked to station locations"
+          href="#station-performance-table"
+        />
+        <StatCard
+          icon={Clock3}
+          tone="orange"
+          tag="Pickup"
+          label="Awaiting collection"
+          value={totalAwaitingCollection}
+          unit="parcels"
+          caption="At pickup stations"
+          href="#station-performance-table"
+        />
+        <StatCard
+          icon={MapPin}
+          tone="green"
+          tag="Capacity"
+          label="Network occupancy"
+          value={`${networkOccupancy}%`}
+          caption="Active parcels against total capacity"
+          href="#station-performance-table"
+        />
       </section>
-      <section className="panel full-table-panel" id="station-performance-table">
+      <section
+        className="panel full-table-panel"
+        id="station-performance-table"
+      >
         <div className="panel-heading">
           <div>
-            <h2>{module.title === "Station Reports" ? "Station activity by location" : "Station performance"}</h2>
-            <p>Current parcel volume, pickup queue, staffing and capacity by station.</p>
+            <h2>
+              {module.title === "Station Reports"
+                ? "Station activity by location"
+                : "Station performance"}
+            </h2>
+            <p>
+              Current parcel volume, pickup queue, staffing and capacity by
+              station.
+            </p>
           </div>
         </div>
         <DataTable
@@ -331,7 +460,9 @@ function StationPerformanceSummary({
                   aria-label="Filter by station status"
                   className="page-size-select"
                   value={stationStatusFilter}
-                  onChange={(event) => setStationStatusFilter(event.target.value)}
+                  onChange={(event) =>
+                    setStationStatusFilter(event.target.value)
+                  }
                 >
                   <option value="all">All statuses</option>
                   <option value="Open">Open</option>
@@ -356,28 +487,51 @@ function StationPerformanceSummary({
             </tr>
           </thead>
           <tbody>
-            {filteredStationMetrics.map(({ station, activeParcels, awaitingCollection, collectedToday, assignedStaff, occupancy }, index) => (
-              <tr key={station.id ?? station.name}>
-                <td>{index + 1}</td>
-                <td><strong>{station.name}</strong><span className="cell-caption">{station.location}</span></td>
-                <td><StatusTag status={station.status} /></td>
-                <td>{activeParcels}</td>
-                <td>{awaitingCollection}</td>
-                <td>{collectedToday}</td>
-                <td>{assignedStaff}</td>
-                <td>{station.capacity}</td>
-                <td>{occupancy}%</td>
-              </tr>
-            ))}
+            {filteredStationMetrics.map(
+              (
+                {
+                  station,
+                  activeParcels,
+                  awaitingCollection,
+                  collectedToday,
+                  assignedStaff,
+                  occupancy,
+                },
+                index,
+              ) => (
+                <tr key={station.id ?? station.name}>
+                  <td>{index + 1}</td>
+                  <td>
+                    <strong>{station.name}</strong>
+                    <span className="cell-caption">{station.location}</span>
+                  </td>
+                  <td>
+                    <StatusTag status={station.status} />
+                  </td>
+                  <td>{activeParcels}</td>
+                  <td>{awaitingCollection}</td>
+                  <td>{collectedToday}</td>
+                  <td>{assignedStaff}</td>
+                  <td>{station.capacity}</td>
+                  <td>{occupancy}%</td>
+                </tr>
+              ),
+            )}
             {filteredStationMetrics.length === 0 && (
               <tr>
                 <td className="empty-row" colSpan={9}>
                   <TableEmptyState
                     icon={Building2}
-                    title={stationMetrics.length === 0 ? "No stations configured" : "No stations match these filters"}
-                    description={stationMetrics.length === 0
-                      ? "Station performance will appear here after pickup stations are added."
-                      : "Try changing the search or station status filter."}
+                    title={
+                      stationMetrics.length === 0
+                        ? "No stations configured"
+                        : "No stations match these filters"
+                    }
+                    description={
+                      stationMetrics.length === 0
+                        ? "Station performance will appear here after pickup stations are added."
+                        : "Try changing the search or station status filter."
+                    }
                   />
                 </td>
               </tr>
@@ -414,18 +568,24 @@ function ShipmentReportSummary({
       shipment.to,
       shipment.station,
       shipment.status,
-    ].join(" ").toLowerCase();
+    ]
+      .join(" ")
+      .toLowerCase();
     const shipmentDate = new Date(shipment.date);
     const dateKey = Number.isNaN(shipmentDate.getTime())
       ? ""
       : shipmentDate.toISOString().slice(0, 10);
-    return searchText.includes(query.trim().toLowerCase())
-      && (statusFilter === "all" || shipment.status === statusFilter)
-      && (stationFilter === "all" || shipment.station === stationFilter)
-      && (!fromDate || dateKey >= fromDate)
-      && (!toDate || dateKey <= toDate);
+    return (
+      searchText.includes(query.trim().toLowerCase()) &&
+      (statusFilter === "all" || shipment.status === statusFilter) &&
+      (stationFilter === "all" || shipment.station === stationFilter) &&
+      (!fromDate || dateKey >= fromDate) &&
+      (!toDate || dateKey <= toDate)
+    );
   });
-  const deliveredCount = filteredShipments.filter((shipment) => shipment.status === "Delivered").length;
+  const deliveredCount = filteredShipments.filter(
+    (shipment) => shipment.status === "Delivered",
+  ).length;
   const inTransitCount = filteredShipments.filter((shipment) =>
     ["Dispatched", "In transit"].includes(shipment.status),
   ).length;
@@ -433,12 +593,24 @@ function ShipmentReportSummary({
     ["At pickup station", "Awaiting collection"].includes(shipment.status),
   ).length;
   const exceptionCount = filteredShipments.filter((shipment) =>
-    ["Delayed", "Delivery attempted", "Damaged", "Lost", "On hold"].includes(shipment.status),
+    ["Delayed", "Delivery attempted", "Damaged", "Lost", "On hold"].includes(
+      shipment.status,
+    ),
   ).length;
 
   function exportRows() {
     const rows = [
-      ["Waybill", "Sender", "Recipient", "Origin", "Destination", "Station", "Booking date", "Status", "Recorded charge (KES)"],
+      [
+        "Waybill",
+        "Sender",
+        "Recipient",
+        "Origin",
+        "Destination",
+        "Station",
+        "Booking date",
+        "Status",
+        "Recorded charge (KES)",
+      ],
       ...filteredShipments.map((shipment) => [
         shipment.id,
         shipment.sender,
@@ -452,9 +624,13 @@ function ShipmentReportSummary({
       ]),
     ];
     const csv = rows
-      .map((row) => row.map((value) => `"${value.replaceAll('"', '""')}"`).join(","))
+      .map((row) =>
+        row.map((value) => `"${value.replaceAll('"', '""')}"`).join(","),
+      )
       .join("\r\n");
-    const href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const href = URL.createObjectURL(
+      new Blob([csv], { type: "text/csv;charset=utf-8" }),
+    );
     const link = document.createElement("a");
     link.href = href;
     link.download = `${module.key}-shipments.csv`;
@@ -469,30 +645,65 @@ function ShipmentReportSummary({
     <>
       <div className="welcome-row page-title-row module-title-row">
         <div>
-          <p className="eyebrow">{module.groupTitle} / {module.title}</p>
+          <p className="eyebrow">
+            {module.groupTitle} / {module.title}
+          </p>
           <h1>{module.title}</h1>
           <p className="page-intro">{descriptionFor(module)}</p>
         </div>
         <div className="toolbar-actions">
-          <button className="button button-outline" onClick={() => window.print()}>
-            <FileText size={15} /> Print
-          </button>
-          <button className="button button-outline" onClick={exportRows}>
-            <Download size={15} /> Export CSV
-          </button>
+          <ExportMenu filename="shipment-reports" onExportCSV={exportRows} />
         </div>
       </div>
       <section className="metrics-grid">
-        <StatCard icon={Package} tone="blue" tag="Filtered results" label="Shipments" value={filteredShipments.length} caption="Matching current report filters" href="#shipment-report-table" />
-        <StatCard icon={ShieldCheck} tone="green" tag="Delivery" label="Delivered" value={deliveredCount} unit="shipments" caption="Marked delivered" href="#shipment-report-table" />
-        <StatCard icon={MapPin} tone="purple" tag="Network" label="In transit" value={inTransitCount} unit="shipments" caption={`${awaitingCollectionCount} awaiting collection`} href="#shipment-report-table" />
-        <StatCard icon={Clock3} tone="orange" tag="Review" label="Exceptions" value={exceptionCount} unit="shipments" caption="Delayed, attempted, damaged, lost or on hold" href="#shipment-report-table" />
+        <StatCard
+          icon={Package}
+          tone="blue"
+          tag="Filtered results"
+          label="Shipments"
+          value={filteredShipments.length}
+          caption="Matching current report filters"
+          href="#shipment-report-table"
+        />
+        <StatCard
+          icon={ShieldCheck}
+          tone="green"
+          tag="Delivery"
+          label="Delivered"
+          value={deliveredCount}
+          unit="shipments"
+          caption="Marked delivered"
+          href="#shipment-report-table"
+        />
+        <StatCard
+          icon={MapPin}
+          tone="purple"
+          tag="Network"
+          label="In transit"
+          value={inTransitCount}
+          unit="shipments"
+          caption={`${awaitingCollectionCount} awaiting collection`}
+          href="#shipment-report-table"
+        />
+        <StatCard
+          icon={Clock3}
+          tone="orange"
+          tag="Review"
+          label="Exceptions"
+          value={exceptionCount}
+          unit="shipments"
+          caption="Delayed, attempted, damaged, lost or on hold"
+          href="#shipment-report-table"
+        />
       </section>
       <section className="panel full-table-panel" id="shipment-report-table">
         <div className="panel-heading">
           <div>
             <h2>Shipment activity</h2>
-            <p>Recorded shipment statuses and charges; charges are not proof of settlement.</p>
+            <p>
+              Recorded shipment statuses and charges; charges are not proof of
+              settlement.
+            </p>
           </div>
         </div>
         <DataTable
@@ -517,7 +728,11 @@ function ShipmentReportSummary({
                   onChange={(event) => setStatusFilter(event.target.value)}
                 >
                   <option value="all">All statuses</option>
-                  {shipmentStatuses.map((status) => <option key={status} value={status}>{status}</option>)}
+                  {shipmentStatuses.map((status) => (
+                    <option key={status} value={status}>
+                      {status}
+                    </option>
+                  ))}
                 </select>
                 <select
                   aria-label="Filter shipment report by station"
@@ -526,15 +741,32 @@ function ShipmentReportSummary({
                   onChange={(event) => setStationFilter(event.target.value)}
                 >
                   <option value="all">All stations</option>
-                  {stations.map((station) => <option key={station.id ?? station.name} value={station.name}>{station.name}</option>)}
+                  {stations.map((station) => (
+                    <option
+                      key={station.id ?? station.name}
+                      value={station.name}
+                    >
+                      {station.name}
+                    </option>
+                  ))}
                 </select>
                 <label className="search-field module-search">
                   <span>From</span>
-                  <input aria-label="Shipment report from date" type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} />
+                  <input
+                    aria-label="Shipment report from date"
+                    type="date"
+                    value={fromDate}
+                    onChange={(event) => setFromDate(event.target.value)}
+                  />
                 </label>
                 <label className="search-field module-search">
                   <span>To</span>
-                  <input aria-label="Shipment report to date" type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} />
+                  <input
+                    aria-label="Shipment report to date"
+                    type="date"
+                    value={toDate}
+                    onChange={(event) => setToDate(event.target.value)}
+                  />
                 </label>
               </div>
             </div>
@@ -554,12 +786,20 @@ function ShipmentReportSummary({
           <tbody>
             {filteredShipments.map((shipment) => (
               <tr key={shipment.id}>
-                <td><strong>{shipment.id}</strong></td>
-                <td>{shipment.sender} → {shipment.recipient}</td>
-                <td>{shipment.from} → {shipment.to}</td>
+                <td>
+                  <strong>{shipment.id}</strong>
+                </td>
+                <td>
+                  {shipment.sender} → {shipment.recipient}
+                </td>
+                <td>
+                  {shipment.from} → {shipment.to}
+                </td>
                 <td>{shipment.station}</td>
                 <td>{shipment.date}</td>
-                <td><StatusTag status={shipment.status} /></td>
+                <td>
+                  <StatusTag status={shipment.status} />
+                </td>
                 <td>{formatKenyanCurrency(shipment.amount)}</td>
               </tr>
             ))}
@@ -568,10 +808,16 @@ function ShipmentReportSummary({
                 <td className="empty-row" colSpan={7}>
                   <TableEmptyState
                     icon={Package}
-                    title={shipments.length ? "No shipments match these filters" : "No shipment data"}
-                    description={shipments.length
-                      ? "Try changing the search, station, status or date range."
-                      : "Shipment activity will appear here when the workspace has shipment records."}
+                    title={
+                      shipments.length
+                        ? "No shipments match these filters"
+                        : "No shipment data"
+                    }
+                    description={
+                      shipments.length
+                        ? "Try changing the search, station, status or date range."
+                        : "Shipment activity will appear here when the workspace has shipment records."
+                    }
                   />
                 </td>
               </tr>
@@ -753,91 +999,104 @@ const recordFormCopyByTitle: Record<string, RecordFormCopy> = {
     editTitle: "Update customer account",
     createAction: "Add customer",
     editAction: "Save customer",
-    description: "Create an individual or corporate customer profile with contact and account details.",
+    description:
+      "Create an individual or corporate customer profile with contact and account details.",
   },
   "Individual Customers": {
     createTitle: "Add individual customer",
     editTitle: "Update customer profile",
     createAction: "Add customer",
     editAction: "Save customer",
-    description: "Record an individual customer's contact details and account status.",
+    description:
+      "Record an individual customer's contact details and account status.",
   },
   "Corporate Accounts": {
     createTitle: "Add corporate account",
     editTitle: "Update corporate account",
     createAction: "Add account",
     editAction: "Save account",
-    description: "Set up a business account with its primary contact and billing address.",
+    description:
+      "Set up a business account with its primary contact and billing address.",
   },
   "Customer Enquiries": {
     createTitle: "Log customer enquiry",
     editTitle: "Update customer enquiry",
     createAction: "Log enquiry",
     editAction: "Save enquiry",
-    description: "Capture a customer question, contact channel and follow-up status.",
+    description:
+      "Capture a customer question, contact channel and follow-up status.",
   },
   "Complaints & Support": {
     createTitle: "Open customer case",
     editTitle: "Update customer case",
     createAction: "Open case",
     editAction: "Save case",
-    description: "Track a customer issue, related shipment and resolution progress.",
+    description:
+      "Track a customer issue, related shipment and resolution progress.",
   },
   "Customer Contracts": {
     createTitle: "Add customer contract",
     editTitle: "Update customer contract",
     createAction: "Add contract",
     editAction: "Save contract",
-    description: "Link service terms and contract dates to an existing customer account.",
+    description:
+      "Link service terms and contract dates to an existing customer account.",
   },
   "Customer Rate Cards": {
     createTitle: "Add customer rate card",
     editTitle: "Update customer rate card",
     createAction: "Add rate card",
     editAction: "Save rate card",
-    description: "Set route-specific service pricing for an existing customer account.",
+    description:
+      "Set route-specific service pricing for an existing customer account.",
   },
   "Vehicle Assignments": {
     createTitle: "Assign vehicle",
     editTitle: "Update vehicle assignment",
     createAction: "Assign vehicle",
     editAction: "Save assignment",
-    description: "Choose an active employee in the Driver department and a vehicle.",
+    description:
+      "Choose an active employee in the Driver department and a vehicle.",
   },
   "Fuel Management": {
     createTitle: "Record fuel purchase",
     editTitle: "Update fuel record",
     createAction: "Record fuel",
     editAction: "Save fuel record",
-    description: "Log fuel volume and cost against a registered vehicle and station.",
+    description:
+      "Log fuel volume and cost against a registered vehicle and station.",
   },
   "Vehicle Maintenance": {
     createTitle: "Schedule vehicle maintenance",
     editTitle: "Update maintenance job",
     createAction: "Schedule maintenance",
     editAction: "Save maintenance",
-    description: "Track maintenance work, service dates and costs for a fleet vehicle.",
+    description:
+      "Track maintenance work, service dates and costs for a fleet vehicle.",
   },
   "Vehicle Documents": {
     createTitle: "Add vehicle document",
     editTitle: "Update vehicle document",
     createAction: "Add document",
     editAction: "Save document",
-    description: "Track vehicle document references and expiry dates without storing document secrets.",
+    description:
+      "Track vehicle document references and expiry dates without storing document secrets.",
   },
   "Fleet Expenses": {
     createTitle: "Record fleet expense",
     editTitle: "Update fleet expense",
     createAction: "Record expense",
     editAction: "Save expense",
-    description: "Record vehicle operating costs with a station, date and receipt reference.",
+    description:
+      "Record vehicle operating costs with a station, date and receipt reference.",
   },
   Quotations: {
     createTitle: "Prepare customer quotation",
     editTitle: "Update quotation",
     createAction: "Prepare quotation",
     editAction: "Save quotation",
-    description: "Prepare a service quotation for an existing customer account.",
+    description:
+      "Prepare a service quotation for an existing customer account.",
   },
   "Rate Cards & Pricing": {
     createTitle: "Add service rate",
@@ -851,7 +1110,8 @@ const recordFormCopyByTitle: Record<string, RecordFormCopy> = {
     editTitle: "Update customer invoice",
     createAction: "Add invoice",
     editAction: "Save invoice",
-    description: "Record an invoice against a customer account and optional shipment.",
+    description:
+      "Record an invoice against a customer account and optional shipment.",
   },
   "Recurring Billing": {
     createTitle: "Set up recurring billing",
@@ -872,42 +1132,48 @@ const recordFormCopyByTitle: Record<string, RecordFormCopy> = {
     editTitle: "Update payment record",
     createAction: "Record payment",
     editAction: "Save payment",
-    description: "Record a payment reference and amount; provider settlement must be verified separately.",
+    description:
+      "Record a payment reference and amount; provider settlement must be verified separately.",
   },
   "Credit Notes": {
     createTitle: "Issue credit note",
     editTitle: "Update credit note",
     createAction: "Issue credit note",
     editAction: "Save credit note",
-    description: "Record a credit adjustment for a customer account and related invoice.",
+    description:
+      "Record a credit adjustment for a customer account and related invoice.",
   },
   "Debit Notes": {
     createTitle: "Issue debit note",
     editTitle: "Update debit note",
     createAction: "Issue debit note",
     editAction: "Save debit note",
-    description: "Record a debit adjustment for a customer account and related invoice.",
+    description:
+      "Record a debit adjustment for a customer account and related invoice.",
   },
   "Chart of Accounts": {
     createTitle: "Add ledger account",
     editTitle: "Update ledger account",
     createAction: "Add account",
     editAction: "Save account",
-    description: "Define an account code and classification for the chart of accounts.",
+    description:
+      "Define an account code and classification for the chart of accounts.",
   },
   Cashbook: {
     createTitle: "Record cashbook entry",
     editTitle: "Update cashbook entry",
     createAction: "Record entry",
     editAction: "Save entry",
-    description: "Record a station receipt or payment for later reconciliation.",
+    description:
+      "Record a station receipt or payment for later reconciliation.",
   },
   "Bank Accounts": {
     createTitle: "Add bank account reference",
     editTitle: "Update bank account",
     createAction: "Add account",
     editAction: "Save account",
-    description: "Store a masked bank account reference and account status; never enter full credentials.",
+    description:
+      "Store a masked bank account reference and account status; never enter full credentials.",
   },
   "M-Pesa Accounts": {
     createTitle: "Add M-Pesa account reference",
@@ -921,14 +1187,16 @@ const recordFormCopyByTitle: Record<string, RecordFormCopy> = {
     editTitle: "Update budget",
     createAction: "Create budget",
     editAction: "Save budget",
-    description: "Set an approved budget amount for an existing department and period.",
+    description:
+      "Set an approved budget amount for an existing department and period.",
   },
   "Cost Centres": {
     createTitle: "Add cost centre",
     editTitle: "Update cost centre",
     createAction: "Add cost centre",
     editAction: "Save cost centre",
-    description: "Create a cost centre code and link it to a station or department.",
+    description:
+      "Create a cost centre code and link it to a station or department.",
   },
   Suppliers: {
     createTitle: "Add supplier",
@@ -942,7 +1210,8 @@ const recordFormCopyByTitle: Record<string, RecordFormCopy> = {
     editTitle: "Update purchase requisition",
     createAction: "Submit requisition",
     editAction: "Save requisition",
-    description: "Request goods or services for a department with an estimated cost and due date.",
+    description:
+      "Request goods or services for a department with an estimated cost and due date.",
   },
   "Purchase Orders": {
     createTitle: "Create purchase order",
@@ -956,35 +1225,40 @@ const recordFormCopyByTitle: Record<string, RecordFormCopy> = {
     editTitle: "Update receipt",
     createAction: "Record receipt",
     editAction: "Save receipt",
-    description: "Match received goods to a purchase order and receiving warehouse.",
+    description:
+      "Match received goods to a purchase order and receiving warehouse.",
   },
   "Supplier Invoices": {
     createTitle: "Record supplier invoice",
     editTitle: "Update supplier invoice",
     createAction: "Record invoice",
     editAction: "Save invoice",
-    description: "Record an invoice from an existing supplier and optional purchase order.",
+    description:
+      "Record an invoice from an existing supplier and optional purchase order.",
   },
   "Supplier Payments": {
     createTitle: "Record supplier payment",
     editTitle: "Update supplier payment",
     createAction: "Record payment",
     editAction: "Save payment",
-    description: "Track a supplier payment reference, amount and approval state.",
+    description:
+      "Track a supplier payment reference, amount and approval state.",
   },
   "Purchase Returns": {
     createTitle: "Record purchase return",
     editTitle: "Update purchase return",
     createAction: "Record return",
     editAction: "Save return",
-    description: "Record goods returned against an existing supplier and purchase order.",
+    description:
+      "Record goods returned against an existing supplier and purchase order.",
   },
   "Products & Items": {
     createTitle: "Add inventory item",
     editTitle: "Update inventory item",
     createAction: "Add item",
     editAction: "Save item",
-    description: "Define a product or asset SKU, unit of measure and reorder level.",
+    description:
+      "Define a product or asset SKU, unit of measure and reorder level.",
   },
   Categories: {
     createTitle: "Add inventory category",
@@ -998,21 +1272,24 @@ const recordFormCopyByTitle: Record<string, RecordFormCopy> = {
     editTitle: "Update warehouse",
     createAction: "Add warehouse",
     editAction: "Save warehouse",
-    description: "Register a warehouse and associate it with an existing station.",
+    description:
+      "Register a warehouse and associate it with an existing station.",
   },
   "Stock Receipts": {
     createTitle: "Record stock receipt",
     editTitle: "Update stock receipt",
     createAction: "Record receipt",
     editAction: "Save receipt",
-    description: "Record received quantities against an existing product and warehouse.",
+    description:
+      "Record received quantities against an existing product and warehouse.",
   },
   "Stock Issuance": {
     createTitle: "Issue stock",
     editTitle: "Update stock issuance",
     createAction: "Issue stock",
     editAction: "Save issuance",
-    description: "Record an item and quantity issued from a warehouse to an employee.",
+    description:
+      "Record an item and quantity issued from a warehouse to an employee.",
   },
   "Stock Transfers": {
     createTitle: "Transfer stock",
@@ -1026,7 +1303,8 @@ const recordFormCopyByTitle: Record<string, RecordFormCopy> = {
     editTitle: "Update stock adjustment",
     createAction: "Record adjustment",
     editAction: "Save adjustment",
-    description: "Record an approved quantity correction for a product at a warehouse.",
+    description:
+      "Record an approved quantity correction for a product at a warehouse.",
   },
   "Stock Counts": {
     createTitle: "Schedule stock count",
@@ -1040,7 +1318,8 @@ const recordFormCopyByTitle: Record<string, RecordFormCopy> = {
     editTitle: "Update asset record",
     createAction: "Register asset",
     editAction: "Save asset",
-    description: "Register a company asset with its tag, purchase details and current station.",
+    description:
+      "Register a company asset with its tag, purchase details and current station.",
   },
   "Asset Allocation": {
     createTitle: "Allocate asset",
@@ -1061,98 +1340,112 @@ const recordFormCopyByTitle: Record<string, RecordFormCopy> = {
     editTitle: "Update asset disposal",
     createAction: "Record disposal",
     editAction: "Save disposal",
-    description: "Record an approved disposal for an existing registered asset.",
+    description:
+      "Record an approved disposal for an existing registered asset.",
   },
   "Station Staff": {
     createTitle: "Assign station staff",
     editTitle: "Update station assignment",
     createAction: "Assign staff",
     editAction: "Save assignment",
-    description: "Assign an existing employee to a station role for the organization.",
+    description:
+      "Assign an existing employee to a station role for the organization.",
   },
   "Station Cashbook": {
     createTitle: "Record station cashbook entry",
     editTitle: "Update cashbook entry",
     createAction: "Record entry",
     editAction: "Save entry",
-    description: "Record a station receipt or payment with a traceable reference.",
+    description:
+      "Record a station receipt or payment with a traceable reference.",
   },
   "Station Expenses": {
     createTitle: "Record station expense",
     editTitle: "Update station expense",
     createAction: "Record expense",
     editAction: "Save expense",
-    description: "Record a station operating expense for approval and reconciliation.",
+    description:
+      "Record a station operating expense for approval and reconciliation.",
   },
   "Tasks & Assignments": {
     createTitle: "Assign workspace task",
     editTitle: "Update task",
     createAction: "Assign task",
     editAction: "Save task",
-    description: "Assign a work item to an existing employee and track its due date.",
+    description:
+      "Assign a work item to an existing employee and track its due date.",
   },
   "Internal Memos": {
     createTitle: "Create internal memo",
     editTitle: "Update memo",
     createAction: "Create memo",
     editAction: "Save memo",
-    description: "Prepare a department memo with an author, date and publication status.",
+    description:
+      "Prepare a department memo with an author, date and publication status.",
   },
   "Approval Requests": {
     createTitle: "Submit approval request",
     editTitle: "Update approval request",
     createAction: "Submit request",
     editAction: "Save request",
-    description: "Submit a request for review and assign an authorized workspace approver.",
+    description:
+      "Submit a request for review and assign an authorized workspace approver.",
   },
   "Workflow Management": {
     createTitle: "Configure workflow",
     editTitle: "Update workflow",
     createAction: "Configure workflow",
     editAction: "Save workflow",
-    description: "Document workflow ownership, trigger conditions and operating steps.",
+    description:
+      "Document workflow ownership, trigger conditions and operating steps.",
   },
   "Internal Communication": {
     createTitle: "Create internal message",
     editTitle: "Update internal message",
     createAction: "Create message",
     editAction: "Save message",
-    description: "Prepare a dated internal message for a department or the wider team.",
+    description:
+      "Prepare a dated internal message for a department or the wider team.",
   },
   "Salary Structures": {
     createTitle: "Add salary structure",
     editTitle: "Update salary structure",
     createAction: "Add structure",
     editAction: "Save structure",
-    description: "Define a base salary for an existing position and effective date.",
+    description:
+      "Define a base salary for an existing position and effective date.",
   },
   "Allowances & Benefits": {
     createTitle: "Add allowance or benefit",
     editTitle: "Update allowance or benefit",
     createAction: "Add benefit",
     editAction: "Save benefit",
-    description: "Record an employee or position allowance and its payment frequency.",
+    description:
+      "Record an employee or position allowance and its payment frequency.",
   },
   Deductions: {
     createTitle: "Add payroll deduction",
     editTitle: "Update payroll deduction",
     createAction: "Add deduction",
     editAction: "Save deduction",
-    description: "Record a recurring or one-time deduction for an existing employee.",
+    description:
+      "Record a recurring or one-time deduction for an existing employee.",
   },
   "Payroll Processing": {
     createTitle: "Prepare payroll run",
     editTitle: "Update payroll run",
     createAction: "Prepare payroll",
     editAction: "Save payroll run",
-    description: "Prepare a payroll period summary for review before processing.",
+    description:
+      "Prepare a payroll period summary for review before processing.",
   },
   "Statutory Deductions": {
     createTitle: "Configure statutory deduction",
     editTitle: "Update deduction rule",
     createAction: "Add deduction rule",
     editAction: "Save rule",
-    description: "Record an effective-dated statutory deduction rule for payroll preparation.",
+    description:
+      "Record an effective-dated statutory deduction rule for payroll preparation.",
   },
 };
 
@@ -1324,30 +1617,41 @@ export default function ModuleWorkspace({
   const [financeStationFilter, setFinanceStationFilter] = useState("all");
   const recordSubmissionInFlight = useRef(false);
 
-  const isFinanceModule = module.groupKey === "finance-accounting" || module.title === "Financial Reports";
+  const isFinanceModule =
+    module.groupKey === "finance-accounting" ||
+    module.title === "Financial Reports";
   const moduleRecords = records.filter(
     (record) => record.moduleKey === module.key,
   );
-  const scopedModuleRecords = isFinanceModule && financeStationFilter !== "all"
-    ? moduleRecords.filter((record) => recordMatchesStationScope(record, financeStationFilter))
-    : moduleRecords;
-  const scopedCashflowEntries = isFinanceModule && financeStationFilter !== "all"
-    ? cashflowEntries.filter((entry) => entry.station === financeStationFilter)
-    : cashflowEntries;
-  const scopedShipments = isFinanceModule && financeStationFilter !== "all"
-    ? shipments.filter((shipment) => shipmentStationName(shipment) === financeStationFilter)
-    : shipments;
-  const financeStationFilterControl = isFinanceModule
-    ? <FinanceStationFilter
-        stations={stations}
-        value={financeStationFilter}
-        onChange={(station) => {
-          setFinanceStationFilter(station);
-          setCurrentPage(1);
-          setStatusFilter("All statuses");
-        }}
-      />
-    : null;
+  const scopedModuleRecords =
+    isFinanceModule && financeStationFilter !== "all"
+      ? moduleRecords.filter((record) =>
+          recordMatchesStationScope(record, financeStationFilter),
+        )
+      : moduleRecords;
+  const scopedCashflowEntries =
+    isFinanceModule && financeStationFilter !== "all"
+      ? cashflowEntries.filter(
+          (entry) => entry.station === financeStationFilter,
+        )
+      : cashflowEntries;
+  const scopedShipments =
+    isFinanceModule && financeStationFilter !== "all"
+      ? shipments.filter(
+          (shipment) => shipmentStationName(shipment) === financeStationFilter,
+        )
+      : shipments;
+  const financeStationFilterControl = isFinanceModule ? (
+    <FinanceStationFilter
+      stations={stations}
+      value={financeStationFilter}
+      onChange={(station) => {
+        setFinanceStationFilter(station);
+        setCurrentPage(1);
+        setStatusFilter("All statuses");
+      }}
+    />
+  ) : null;
   const recordNamesById = useMemo(
     () => new Map(records.map((record) => [record.id, record.name])),
     [records],
@@ -1473,7 +1777,8 @@ export default function ModuleWorkspace({
     ...statuses.map((status) => ({
       value: status,
       label: status,
-      count: scopedModuleRecords.filter((record) => record.status === status).length,
+      count: scopedModuleRecords.filter((record) => record.status === status)
+        .length,
     })),
   ];
 
@@ -1525,12 +1830,16 @@ export default function ModuleWorkspace({
       const credit = Number(values.credit || 0);
       const isVehicleAssignment = module.title === "Vehicle Assignments";
       const assignmentDriver = isVehicleAssignment
-        ? driverEmployees.find((employee) => employee.id === String(values.employeeId ?? "").trim())
+        ? driverEmployees.find(
+            (employee) =>
+              employee.id === String(values.employeeId ?? "").trim(),
+          )
         : undefined;
       const assignmentVehicle = isVehicleAssignment
-        ? records.find((item) =>
-            item.id === String(values.vehicleId ?? "").trim()
-            && moduleByKey.get(item.moduleKey)?.title === "Vehicles",
+        ? records.find(
+            (item) =>
+              item.id === String(values.vehicleId ?? "").trim() &&
+              moduleByKey.get(item.moduleKey)?.title === "Vehicles",
           )
         : undefined;
       if (isJournal && (debit <= 0 || credit <= 0 || debit !== credit)) {
@@ -1540,12 +1849,15 @@ export default function ModuleWorkspace({
         return;
       }
       if (isVehicleAssignment && (!assignmentDriver || !assignmentVehicle)) {
-        setFormError("Select an active driver from the Driver department and a vehicle.");
+        setFormError(
+          "Select an active driver from the Driver department and a vehicle.",
+        );
         return;
       }
 
-      const recordValues: Record<string, string> =
-        isVehicleAssignment ? { ...(editingRecord?.fields ?? {}) } : {};
+      const recordValues: Record<string, string> = isVehicleAssignment
+        ? { ...(editingRecord?.fields ?? {}) }
+        : {};
       for (const field of fields) {
         recordValues[field.key] = String(values[field.key] ?? "").trim();
       }
@@ -1574,21 +1886,23 @@ export default function ModuleWorkspace({
           ? `${assignmentDriver?.name} · ${assignmentVehicle?.name}`
           : String(values.name ?? "").trim(),
         reference: isVehicleAssignment
-          ? assignmentVehicle?.reference ?? editingRecord?.reference ?? ""
+          ? (assignmentVehicle?.reference ?? editingRecord?.reference ?? "")
           : String(values.reference ?? "").trim(),
         status: isVehicleAssignment
           ? "Active"
           : String(values.status ?? "Draft"),
         owner:
-          (isVehicleAssignment ? assignmentDriver?.name : undefined)
-          ?? employeeRecords.find((employee) => employee.id === String(values.owner ?? "").trim())?.name
-          ?? String(values.owner ?? "").trim(),
+          (isVehicleAssignment ? assignmentDriver?.name : undefined) ??
+          employeeRecords.find(
+            (employee) => employee.id === String(values.owner ?? "").trim(),
+          )?.name ??
+          String(values.owner ?? "").trim(),
         location: isVehicleAssignment
-          ? assignmentVehicle?.location ?? editingRecord?.location ?? ""
+          ? (assignmentVehicle?.location ?? editingRecord?.location ?? "")
           : String(values.location ?? "").trim(),
         amount: Number(values.amount ?? debit ?? 0) || (isJournal ? debit : 0),
         notes: isVehicleAssignment
-          ? editingRecord?.notes ?? ""
+          ? (editingRecord?.notes ?? "")
           : String(values.notes ?? "").trim(),
         updatedAt: formatKenyanDateTime(),
         fields: recordValues,
@@ -1720,12 +2034,6 @@ export default function ModuleWorkspace({
           <p className="page-intro">{titleDescription}</p>
         </div>
         <div className="welcome-actions">
-          <button
-            className="button button-outline"
-            onClick={() => window.print()}
-          >
-            <FileText size={15} /> Print
-          </button>
           {canWrite && (
             <button
               className="button button-primary"
@@ -1795,12 +2103,11 @@ export default function ModuleWorkspace({
                   }))}
                   value={String(pageSize)}
                 />
-                <button
-                  className="button button-outline button-small"
-                  onClick={exportRows}
-                >
-                  <Download size={14} /> Export CSV
-                </button>
+                <ExportMenu
+                  filename={module.key}
+                  onExportCSV={exportRows}
+                  small
+                />
               </div>
             </div>
           }
@@ -1846,21 +2153,29 @@ export default function ModuleWorkspace({
                   <td className="strong-cell">{record.owner || "—"}</td>
                 )}
                 {hasLocationColumn && (
-                  <td>{(recordNamesById.get(record.location) ?? record.location) || "—"}</td>
+                  <td>
+                    {(recordNamesById.get(record.location) ??
+                      record.location) ||
+                      "—"}
+                  </td>
                 )}
                 {customFields.map((field) => {
                   const value = record.fields[field.key];
                   const displayValue =
-                    module.title === "Invoices"
-                      && field.key === "customerId"
-                      && !value
-                      ? (record.fields.customer ? `${record.fields.customer} · unlinked contact` : value)
+                    module.title === "Invoices" &&
+                    field.key === "customerId" &&
+                    !value
+                      ? record.fields.customer
+                        ? `${record.fields.customer} · unlinked contact`
+                        : value
                       : field.key.endsWith("Id")
-                      ? (records.find((relatedRecord) => relatedRecord.id === value)?.name ?? value)
-                      : module.title === "Vehicles" &&
-                          field.key === "assignedDriver"
-                        ? record.fields["Default driver"]
-                        : value;
+                        ? (records.find(
+                            (relatedRecord) => relatedRecord.id === value,
+                          )?.name ?? value)
+                        : module.title === "Vehicles" &&
+                            field.key === "assignedDriver"
+                          ? record.fields["Default driver"]
+                          : value;
                   return <td key={field.key}>{displayValue || "—"}</td>;
                 })}
                 {isJournal && (
@@ -1902,20 +2217,30 @@ export default function ModuleWorkspace({
                 <td className="empty-row" colSpan={tableColumnCount}>
                   <TableEmptyState
                     icon={Package}
-                    title={moduleRecords.length ? "No records match these filters" : "No records yet"}
-                    description={moduleRecords.length ? "Try changing the search or filters." : emptyStateMessage}
-                    action={canWrite && moduleRecords.length === 0 ? (
-                      <button
-                        className="text-button"
-                        onClick={() => {
-                          setEditingRecord(null);
-                          setFormError("");
-                          setFormOpen(true);
-                        }}
-                      >
-                        {moduleFormCopy.createAction} <ArrowRight size={13} />
-                      </button>
-                    ) : undefined}
+                    title={
+                      moduleRecords.length
+                        ? "No records match these filters"
+                        : "No records yet"
+                    }
+                    description={
+                      moduleRecords.length
+                        ? "Try changing the search or filters."
+                        : emptyStateMessage
+                    }
+                    action={
+                      canWrite && moduleRecords.length === 0 ? (
+                        <button
+                          className="text-button"
+                          onClick={() => {
+                            setEditingRecord(null);
+                            setFormError("");
+                            setFormOpen(true);
+                          }}
+                        >
+                          {moduleFormCopy.createAction} <ArrowRight size={13} />
+                        </button>
+                      ) : undefined
+                    }
                   />
                 </td>
               </tr>
@@ -1992,7 +2317,11 @@ export default function ModuleWorkspace({
           relatedRecords={records}
           shipments={shipments}
           stations={stations}
-          defaultStationName={isFinanceModule && financeStationFilter !== "all" ? financeStationFilter : undefined}
+          defaultStationName={
+            isFinanceModule && financeStationFilter !== "all"
+              ? financeStationFilter
+              : undefined
+          }
           isSubmitting={isRecordSubmitting}
           error={formError}
           onClose={() => {
@@ -2036,11 +2365,21 @@ function ReadOnlyModuleWorkspace({
   onNotify: (message: string) => void;
 }) {
   if (
-    ["Inventory Overview", "Station Inventory", "Station Stock", "Reorder Management"].includes(module.title)
+    [
+      "Inventory Overview",
+      "Station Inventory",
+      "Station Stock",
+      "Reorder Management",
+    ].includes(module.title)
   ) {
-    return <InventorySummary module={module} stockLevels={inventoryStockLevels} />;
+    return (
+      <InventorySummary module={module} stockLevels={inventoryStockLevels} />
+    );
   }
-  if (module.title === "Station Performance" || module.title === "Station Reports") {
+  if (
+    module.title === "Station Performance" ||
+    module.title === "Station Reports"
+  ) {
     return (
       <StationPerformanceSummary
         module={module}
@@ -2051,7 +2390,11 @@ function ReadOnlyModuleWorkspace({
       />
     );
   }
-  if (["Operational Reports", "Shipment Reports", "Delivery Reports"].includes(module.title)) {
+  if (
+    ["Operational Reports", "Shipment Reports", "Delivery Reports"].includes(
+      module.title,
+    )
+  ) {
     return (
       <ShipmentReportSummary
         module={module}
@@ -2083,42 +2426,57 @@ function ReadOnlyModuleWorkspace({
   const sourceGroupKey = reportSourceGroups[module.title] ?? module.groupKey;
   const groupRecords = records.filter((record) => {
     const recordModule = moduleByKey.get(record.moduleKey);
-    return recordModule?.groupKey === sourceGroupKey
-      && !readOnlyModuleTitles.has(recordModule.title)
-      && (
-        module.groupKey !== "finance-accounting"
-        || financeStationFilter === "all"
-        || recordMatchesStationScope(record, financeStationFilter)
-      );
+    return (
+      recordModule?.groupKey === sourceGroupKey &&
+      !readOnlyModuleTitles.has(recordModule.title) &&
+      (module.groupKey !== "finance-accounting" ||
+        financeStationFilter === "all" ||
+        recordMatchesStationScope(record, financeStationFilter))
+    );
   });
   const activeRecords = groupRecords.filter((record) =>
-    ["active", "approved", "completed", "paid", "posted", "in progress"].includes(record.status.toLowerCase()),
+    [
+      "active",
+      "approved",
+      "completed",
+      "paid",
+      "posted",
+      "in progress",
+    ].includes(record.status.toLowerCase()),
   );
   const attentionRecords = groupRecords.filter((record) =>
-    ["pending", "draft", "overdue", "failed", "on hold", "follow-up required", "awaiting customer"].some((status) =>
-      record.status.toLowerCase().includes(status),
-    ),
+    [
+      "pending",
+      "draft",
+      "overdue",
+      "failed",
+      "on hold",
+      "follow-up required",
+      "awaiting customer",
+    ].some((status) => record.status.toLowerCase().includes(status)),
   );
-  const driverEmployees = employees.filter((employee) =>
-    employee.fields.department?.trim().toLowerCase() === "driver",
+  const driverEmployees = employees.filter(
+    (employee) => employee.fields.department?.trim().toLowerCase() === "driver",
   );
-  const hrLeaves = records.filter((record) =>
-    record.moduleKey === moduleByTitle.get("Leave Management")?.key,
+  const hrLeaves = records.filter(
+    (record) => record.moduleKey === moduleByTitle.get("Leave Management")?.key,
   );
   const hrOpenLeave = hrLeaves.filter((record) =>
     ["pending approval", "in progress"].includes(record.status.toLowerCase()),
   );
   const recentRecords = groupRecords.slice(0, 8);
   const isSummaryPage =
-    module.title.includes("Overview")
-    || module.title.includes("Dashboard")
-    || module.title.endsWith("Performance")
-    || ["Station Inventory", "Station Stock", "Reorder Management"].includes(module.title)
-    || module.groupKey === "reports-analytics"
-    || module.title.includes("Reports")
-    || module.title.endsWith("History")
-    || module.title.includes("Statements")
-    || module.title === "General Ledger";
+    module.title.includes("Overview") ||
+    module.title.includes("Dashboard") ||
+    module.title.endsWith("Performance") ||
+    ["Station Inventory", "Station Stock", "Reorder Management"].includes(
+      module.title,
+    ) ||
+    module.groupKey === "reports-analytics" ||
+    module.title.includes("Reports") ||
+    module.title.endsWith("History") ||
+    module.title.includes("Statements") ||
+    module.title === "General Ledger";
 
   if (module.title === "Income" || module.title === "Expenses") {
     return (
@@ -2180,7 +2538,10 @@ function ReadOnlyModuleWorkspace({
     );
   }
 
-  if (module.title === "Bank Reconciliation" || module.title === "M-Pesa Reconciliation") {
+  if (
+    module.title === "Bank Reconciliation" ||
+    module.title === "M-Pesa Reconciliation"
+  ) {
     return (
       <ReconciliationReadiness
         module={module}
@@ -2198,15 +2559,27 @@ function ReadOnlyModuleWorkspace({
 
   return (
     <>
-      <div className={`welcome-row page-title-row module-title-row${module.groupKey === "finance-accounting" ? " finance-report-title-row" : ""}`}>
+      <div
+        className={`welcome-row page-title-row module-title-row${module.groupKey === "finance-accounting" ? " finance-report-title-row" : ""}`}
+      >
         <div>
-          <p className="eyebrow">{module.groupTitle} / {module.title}</p>
+          <p className="eyebrow">
+            {module.groupTitle} / {module.title}
+          </p>
           <h1>{module.title}</h1>
           <p className="page-intro">{descriptionFor(module)}</p>
         </div>
         <div className="welcome-actions">
-          {module.groupKey === "finance-accounting" && <FinanceStationFilter stations={stations} value={financeStationFilter} onChange={onFinanceStationChange} />}
-          {isSummaryPage && <button className="button button-outline" onClick={() => window.print()}><FileText size={15} /> Print</button>}
+          {module.groupKey === "finance-accounting" && (
+            <FinanceStationFilter
+              stations={stations}
+              value={financeStationFilter}
+              onChange={onFinanceStationChange}
+            />
+          )}
+          {isSummaryPage && (
+            <ExportMenu filename={module.key} />
+          )}
         </div>
       </div>
 
@@ -2214,35 +2587,80 @@ function ReadOnlyModuleWorkspace({
         <section className="panel full-table-panel">
           <div className="panel-heading">
             <div>
-              <h2>{isDriverDirectory ? "Driver roster" : "Station staff roster"}</h2>
-              <p>{isDriverDirectory
-                ? "Driver accounts are employee profiles. Add or update them in People → Employees, then assign them to a vehicle."
-                : "Station assignments come from employee profiles. Update an employee's work station in People → Employees."}</p>
+              <h2>
+                {isDriverDirectory ? "Driver roster" : "Station staff roster"}
+              </h2>
+              <p>
+                {isDriverDirectory
+                  ? "Driver accounts are employee profiles. Add or update them in People → Employees, then assign them to a vehicle."
+                  : "Station assignments come from employee profiles. Update an employee's work station in People → Employees."}
+              </p>
             </div>
           </div>
-          <DataTable ariaLabel={isDriverDirectory ? "Driver roster" : "Station staff roster"} tableClassName="shipment-table module-record-table">
-            <thead><tr><th>#</th><th>Employee</th><th>Employee number</th><th>Job title</th><th>Department</th><th>Work station</th><th>Status</th></tr></thead>
+          <DataTable
+            ariaLabel={
+              isDriverDirectory ? "Driver roster" : "Station staff roster"
+            }
+            tableClassName="shipment-table module-record-table"
+          >
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Employee</th>
+                <th>Employee number</th>
+                <th>Job title</th>
+                <th>Department</th>
+                <th>Work station</th>
+                <th>Status</th>
+              </tr>
+            </thead>
             <tbody>
               {(isDriverDirectory
                 ? driverEmployees
-                : employees.filter((employee) => Boolean(employee.fields.location || employee.location))
+                : employees.filter((employee) =>
+                    Boolean(employee.fields.location || employee.location),
+                  )
               ).map((employee, index) => (
                 <tr key={employee.id}>
                   <td>{index + 1}</td>
-                  <td><strong>{employee.name}</strong></td>
+                  <td>
+                    <strong>{employee.name}</strong>
+                  </td>
                   <td>{employee.reference || "—"}</td>
                   <td>{employee.fields.jobTitle || "—"}</td>
                   <td>{employee.fields.department || "—"}</td>
-                  <td>{employee.fields.location || employee.location || "—"}</td>
-                  <td><StatusTag status={employee.status} /></td>
+                  <td>
+                    {employee.fields.location || employee.location || "—"}
+                  </td>
+                  <td>
+                    <StatusTag status={employee.status} />
+                  </td>
                 </tr>
               ))}
-              {(isDriverDirectory ? driverEmployees : employees.filter((employee) => Boolean(employee.fields.location || employee.location))).length === 0
-                && <tr><td className="empty-row" colSpan={7}><TableEmptyState
-                  icon={Users}
-                  title={isDriverDirectory ? "No drivers listed yet" : "No station staff listed yet"}
-                  description={isDriverDirectory ? "Add an employee with a driver job title to make them available here." : "Assign employees to a work station to see them in this directory."}
-                /></td></tr>}
+              {(isDriverDirectory
+                ? driverEmployees
+                : employees.filter((employee) =>
+                    Boolean(employee.fields.location || employee.location),
+                  )
+              ).length === 0 && (
+                <tr>
+                  <td className="empty-row" colSpan={7}>
+                    <TableEmptyState
+                      icon={Users}
+                      title={
+                        isDriverDirectory
+                          ? "No drivers listed yet"
+                          : "No station staff listed yet"
+                      }
+                      description={
+                        isDriverDirectory
+                          ? "Add an employee with a driver job title to make them available here."
+                          : "Assign employees to a work station to see them in this directory."
+                      }
+                    />
+                  </td>
+                </tr>
+              )}
             </tbody>
           </DataTable>
         </section>
@@ -2251,45 +2669,155 @@ function ReadOnlyModuleWorkspace({
           <section className="metrics-grid">
             {isHrDashboard ? (
               <>
-                <StatCard icon={Users} tone="blue" tag="People" label="Employees" value={employees.length} unit="profiles" caption="All employee profiles" href="#workspace-snapshot" />
-                <StatCard icon={Building2} tone="purple" tag="Organization" label="Departments" value={departments.length} unit="teams" caption="Configured departments" href="#workspace-snapshot" />
-                <StatCard icon={Clock3} tone="orange" tag="Needs review" label="Open leave requests" value={hrOpenLeave.length} unit="requests" caption="Pending or in progress" href="#workspace-snapshot" />
-                <StatCard icon={ShieldCheck} tone="green" tag="Workforce" label="Active employees" value={employees.filter((employee) => employee.status.toLowerCase() === "active").length} unit="staff" caption="Currently marked active" href="#workspace-snapshot" />
+                <StatCard
+                  icon={Users}
+                  tone="blue"
+                  tag="People"
+                  label="Employees"
+                  value={employees.length}
+                  unit="profiles"
+                  caption="All employee profiles"
+                  href="#workspace-snapshot"
+                />
+                <StatCard
+                  icon={Building2}
+                  tone="purple"
+                  tag="Organization"
+                  label="Departments"
+                  value={departments.length}
+                  unit="teams"
+                  caption="Configured departments"
+                  href="#workspace-snapshot"
+                />
+                <StatCard
+                  icon={Clock3}
+                  tone="orange"
+                  tag="Needs review"
+                  label="Open leave requests"
+                  value={hrOpenLeave.length}
+                  unit="requests"
+                  caption="Pending or in progress"
+                  href="#workspace-snapshot"
+                />
+                <StatCard
+                  icon={ShieldCheck}
+                  tone="green"
+                  tag="Workforce"
+                  label="Active employees"
+                  value={
+                    employees.filter(
+                      (employee) => employee.status.toLowerCase() === "active",
+                    ).length
+                  }
+                  unit="staff"
+                  caption="Currently marked active"
+                  href="#workspace-snapshot"
+                />
               </>
             ) : (
               <>
-                <StatCard icon={Package} tone="blue" tag="Workspace data" label="Related records" value={groupRecords.length} unit="records" caption={`Current ${module.groupTitle.toLowerCase()} entries`} href="#workspace-snapshot" />
-                <StatCard icon={ShieldCheck} tone="green" tag="Current" label="Active / completed" value={activeRecords.length} unit="records" caption="Records in good standing" href="#workspace-snapshot" />
-                <StatCard icon={Clock3} tone="orange" tag="Review" label="Needs attention" value={attentionRecords.length} unit="records" caption="Pending, overdue or on hold" href="#workspace-snapshot" />
-                <StatCard icon={MapPin} tone="purple" tag="Network" label="Shipments" value={shipments.length} unit="parcels" caption={`${stations.length} configured stations`} href="#workspace-snapshot" />
+                <StatCard
+                  icon={Package}
+                  tone="blue"
+                  tag="Workspace data"
+                  label="Related records"
+                  value={groupRecords.length}
+                  unit="records"
+                  caption={`Current ${module.groupTitle.toLowerCase()} entries`}
+                  href="#workspace-snapshot"
+                />
+                <StatCard
+                  icon={ShieldCheck}
+                  tone="green"
+                  tag="Current"
+                  label="Active / completed"
+                  value={activeRecords.length}
+                  unit="records"
+                  caption="Records in good standing"
+                  href="#workspace-snapshot"
+                />
+                <StatCard
+                  icon={Clock3}
+                  tone="orange"
+                  tag="Review"
+                  label="Needs attention"
+                  value={attentionRecords.length}
+                  unit="records"
+                  caption="Pending, overdue or on hold"
+                  href="#workspace-snapshot"
+                />
+                <StatCard
+                  icon={MapPin}
+                  tone="purple"
+                  tag="Network"
+                  label="Shipments"
+                  value={shipments.length}
+                  unit="parcels"
+                  caption={`${stations.length} configured stations`}
+                  href="#workspace-snapshot"
+                />
               </>
             )}
           </section>
           <section className="panel full-table-panel" id="workspace-snapshot">
             <div className="panel-heading">
               <div>
-                <h2>{isHrDashboard ? "Recent people activity" : `${module.groupTitle} records`}</h2>
-                <p>{isHrDashboard ? "Employee and HR workflow records from the organization." : "A current snapshot of saved records in this workspace area."}</p>
+                <h2>
+                  {isHrDashboard
+                    ? "Recent people activity"
+                    : `${module.groupTitle} records`}
+                </h2>
+                <p>
+                  {isHrDashboard
+                    ? "Employee and HR workflow records from the organization."
+                    : "A current snapshot of saved records in this workspace area."}
+                </p>
               </div>
             </div>
-            <DataTable ariaLabel={`${module.title} workspace snapshot`} tableClassName="shipment-table module-record-table">
-              <thead><tr><th>#</th><th>Record</th><th>Module</th><th>Status</th><th>Updated</th></tr></thead>
+            <DataTable
+              ariaLabel={`${module.title} workspace snapshot`}
+              tableClassName="shipment-table module-record-table"
+            >
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Record</th>
+                  <th>Module</th>
+                  <th>Status</th>
+                  <th>Updated</th>
+                </tr>
+              </thead>
               <tbody>
                 {recentRecords.map((record, index) => (
                   <tr key={record.id}>
                     <td>{index + 1}</td>
-                    <td><strong>{record.name}</strong><span className="cell-caption">{record.reference}</span></td>
-                    <td>{moduleByKey.get(record.moduleKey)?.title ?? "Workspace"}</td>
-                    <td><StatusTag status={record.status} /></td>
+                    <td>
+                      <strong>{record.name}</strong>
+                      <span className="cell-caption">{record.reference}</span>
+                    </td>
+                    <td>
+                      {moduleByKey.get(record.moduleKey)?.title ?? "Workspace"}
+                    </td>
+                    <td>
+                      <StatusTag status={record.status} />
+                    </td>
                     <td className="muted-cell">{record.updatedAt}</td>
                   </tr>
                 ))}
                 {recentRecords.length === 0 && (
-                  <tr><td className="empty-row" colSpan={5}><TableEmptyState
-                    icon={Clock3}
-                    title="No recent activity"
-                    description={isHrDashboard ? "Employee and HR activity will appear here when profiles or HR records are added." : `No ${module.groupTitle.toLowerCase()} records are available to summarize yet.`}
-                  /></td></tr>
+                  <tr>
+                    <td className="empty-row" colSpan={5}>
+                      <TableEmptyState
+                        icon={Clock3}
+                        title="No recent activity"
+                        description={
+                          isHrDashboard
+                            ? "Employee and HR activity will appear here when profiles or HR records are added."
+                            : `No ${module.groupTitle.toLowerCase()} records are available to summarize yet.`
+                        }
+                      />
+                    </td>
+                  </tr>
                 )}
               </tbody>
             </DataTable>
@@ -2297,7 +2825,9 @@ function ReadOnlyModuleWorkspace({
         </>
       ) : (
         <section className="panel module-readonly-guidance">
-          <span className="settings-info-icon"><ShieldCheck size={18} /></span>
+          <span className="settings-info-icon">
+            <ShieldCheck size={18} />
+          </span>
           <div>
             <h2>Managed through workspace activity</h2>
             <p>{readOnlyModuleHelp(module)}</p>
@@ -2325,11 +2855,14 @@ function InventorySummary({
     (level) => level.reorderLevel > 0 && level.quantity <= level.reorderLevel,
   );
   const stockedProducts = new Set(
-    stockLevels.filter((level) => level.quantity > 0).map((level) => level.productId),
+    stockLevels
+      .filter((level) => level.quantity > 0)
+      .map((level) => level.productId),
   );
   const filteredLevels = stockLevels.filter((level) => {
     const matchesWarehouse =
-      warehouseFilter === "All warehouses" || level.warehouseName === warehouseFilter;
+      warehouseFilter === "All warehouses" ||
+      level.warehouseName === warehouseFilter;
     const matchesQuery = [
       level.productName,
       level.productReference,
@@ -2340,15 +2873,25 @@ function InventorySummary({
       .toLowerCase()
       .includes(query.trim().toLowerCase());
     return (
-      matchesWarehouse
-      && matchesQuery
-      && (!isReorderView || (level.reorderLevel > 0 && level.quantity <= level.reorderLevel))
+      matchesWarehouse &&
+      matchesQuery &&
+      (!isReorderView ||
+        (level.reorderLevel > 0 && level.quantity <= level.reorderLevel))
     );
   });
 
   function exportRows() {
     const rows = [
-      ["Product", "SKU", "Warehouse", "Station", "On hand", "Unit", "Reorder level", "Stock status"],
+      [
+        "Product",
+        "SKU",
+        "Warehouse",
+        "Station",
+        "On hand",
+        "Unit",
+        "Reorder level",
+        "Stock status",
+      ],
       ...filteredLevels.map((level) => [
         level.productName,
         level.productReference,
@@ -2365,9 +2908,13 @@ function InventorySummary({
       ]),
     ];
     const csv = rows
-      .map((row) => row.map((value) => `"${value.replaceAll('"', '""')}"`).join(","))
+      .map((row) =>
+        row.map((value) => `"${value.replaceAll('"', '""')}"`).join(","),
+      )
       .join("\r\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const url = URL.createObjectURL(
+      new Blob([csv], { type: "text/csv;charset=utf-8" }),
+    );
     const link = document.createElement("a");
     link.href = url;
     link.download = `${module.key}-stock.csv`;
@@ -2381,17 +2928,14 @@ function InventorySummary({
     <>
       <div className="welcome-row page-title-row module-title-row">
         <div>
-          <p className="eyebrow">{module.groupTitle} / {module.title}</p>
+          <p className="eyebrow">
+            {module.groupTitle} / {module.title}
+          </p>
           <h1>{module.title}</h1>
           <p className="page-intro">{descriptionFor(module)}</p>
         </div>
         <div className="welcome-actions">
-          <button className="button button-outline" onClick={() => window.print()}>
-            <FileText size={15} /> Print
-          </button>
-          <button className="button button-outline" onClick={exportRows}>
-            <Download size={15} /> Export CSV
-          </button>
+          <ExportMenu filename={module.key} onExportCSV={exportRows} />
         </div>
       </div>
 
@@ -2441,7 +2985,11 @@ function InventorySummary({
       <section className="panel full-table-panel" id="inventory-stock-levels">
         <div className="panel-heading">
           <div>
-            <h2>{isReorderView ? "Items requiring reorder" : "Stock by product and warehouse"}</h2>
+            <h2>
+              {isReorderView
+                ? "Items requiring reorder"
+                : "Stock by product and warehouse"}
+            </h2>
             <p>
               {isReorderView
                 ? "Products at or below their configured reorder quantity."
@@ -2470,7 +3018,9 @@ function InventorySummary({
                   onChange={(event) => setWarehouseFilter(event.target.value)}
                 >
                   <option>All warehouses</option>
-                  {warehouses.map((warehouse) => <option key={warehouse}>{warehouse}</option>)}
+                  {warehouses.map((warehouse) => (
+                    <option key={warehouse}>{warehouse}</option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -2490,24 +3040,39 @@ function InventorySummary({
           </thead>
           <tbody>
             {filteredLevels.map((level, index) => {
-              const isLow = level.reorderLevel > 0 && level.quantity <= level.reorderLevel;
-              const status = level.reorderLevel <= 0
-                ? "No threshold"
-                : isLow
-                  ? "Reorder required"
-                  : "In stock";
+              const isLow =
+                level.reorderLevel > 0 && level.quantity <= level.reorderLevel;
+              const status =
+                level.reorderLevel <= 0
+                  ? "No threshold"
+                  : isLow
+                    ? "Reorder required"
+                    : "In stock";
               return (
                 <tr key={`${level.productId}:${level.warehouseId}`}>
                   <td>{index + 1}</td>
                   <td>
                     <strong>{level.productName}</strong>
-                    <span className="cell-caption">{level.productReference}</span>
+                    <span className="cell-caption">
+                      {level.productReference}
+                    </span>
                   </td>
                   <td>{level.warehouseName}</td>
                   <td>{level.stationName || "—"}</td>
-                  <td>{level.quantity.toLocaleString("en-KE", { maximumFractionDigits: 3 })} {level.unit}</td>
-                  <td>{level.reorderLevel.toLocaleString("en-KE", { maximumFractionDigits: 3 })}</td>
-                  <td><StatusTag status={status} /></td>
+                  <td>
+                    {level.quantity.toLocaleString("en-KE", {
+                      maximumFractionDigits: 3,
+                    })}{" "}
+                    {level.unit}
+                  </td>
+                  <td>
+                    {level.reorderLevel.toLocaleString("en-KE", {
+                      maximumFractionDigits: 3,
+                    })}
+                  </td>
+                  <td>
+                    <StatusTag status={status} />
+                  </td>
                 </tr>
               );
             })}
@@ -2550,7 +3115,6 @@ function FinanceStationFilter({
 }) {
   return (
     <label className="finance-station-scope">
-      <span>Station scope</span>
       <SearchableSelect
         className="filter-select"
         hideLabel
@@ -2559,7 +3123,10 @@ function FinanceStationFilter({
         onChange={onChange}
         options={[
           { value: "all", label: "All stations" },
-          ...stations.map((station) => ({ value: station.name, label: station.name })),
+          ...stations.map((station) => ({
+            value: station.name,
+            label: station.name,
+          })),
         ]}
         value={value}
       />
@@ -2584,10 +3151,13 @@ function RevenueReportSummary({
 }) {
   const [query, setQuery] = useState("");
   const revenueRows = paidShipmentRevenue(shipments, records);
-  const deliveredAndPaid = revenueRows.filter((row) => row.shipment.status === "Delivered");
+  const deliveredAndPaid = revenueRows.filter(
+    (row) => row.shipment.status === "Delivered",
+  );
   const paidWaybills = new Set(revenueRows.map((row) => row.shipment.id));
-  const deliveredAwaitingPayment = shipments.filter((shipment) =>
-    shipment.status === "Delivered" && !paidWaybills.has(shipment.id),
+  const deliveredAwaitingPayment = shipments.filter(
+    (shipment) =>
+      shipment.status === "Delivered" && !paidWaybills.has(shipment.id),
   ).length;
   const matchingRows = revenueRows.filter(({ shipment, station }) =>
     [
@@ -2598,13 +3168,28 @@ function RevenueReportSummary({
       shipment.service,
       shipment.status,
       shipment.paymentMethod ?? "",
-    ].join(" ").toLowerCase().includes(query.trim().toLowerCase()),
+    ]
+      .join(" ")
+      .toLowerCase()
+      .includes(query.trim().toLowerCase()),
   );
-  const totalRevenue = revenueRows.reduce((total, row) => total + row.amount, 0);
+  const totalRevenue = revenueRows.reduce(
+    (total, row) => total + row.amount,
+    0,
+  );
 
   function exportRows() {
     const rows = [
-      ["Waybill", "Sender", "Recipient", "Station", "Shipment status", "Payment source", "Payment method", "Revenue (KES)"],
+      [
+        "Waybill",
+        "Sender",
+        "Recipient",
+        "Station",
+        "Shipment status",
+        "Payment source",
+        "Payment method",
+        "Revenue (KES)",
+      ],
       ...matchingRows.map(({ shipment, station, paymentSource, amount }) => [
         shipment.id,
         shipment.sender,
@@ -2617,7 +3202,9 @@ function RevenueReportSummary({
       ]),
     ];
     const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
-    const href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const href = URL.createObjectURL(
+      new Blob([csv], { type: "text/csv;charset=utf-8" }),
+    );
     const link = document.createElement("a");
     link.href = href;
     link.download = `${module.key}-revenue.csv`;
@@ -2631,27 +3218,73 @@ function RevenueReportSummary({
     <>
       <div className="welcome-row page-title-row module-title-row finance-report-title-row">
         <div>
-          <p className="eyebrow">{module.groupTitle} / {module.title}</p>
+          <p className="eyebrow">
+            {module.groupTitle} / {module.title}
+          </p>
           <h1>{module.title}</h1>
-          <p className="page-intro">Recognized shipment revenue from paid waybills, with station-level reporting.</p>
+          <p className="page-intro">
+            Recognized shipment revenue from paid waybills, with station-level
+            reporting.
+          </p>
         </div>
         <div className="welcome-actions">
-          <FinanceStationFilter stations={stations} value={stationFilter} onChange={onStationChange} />
-          <button className="button button-outline" onClick={() => window.print()}><FileText size={15} /> Print</button>
-          <button className="button button-outline" onClick={exportRows}><Download size={15} /> Export CSV</button>
+          <FinanceStationFilter
+            stations={stations}
+            value={stationFilter}
+            onChange={onStationChange}
+          />
+          <ExportMenu filename={module.key} onExportCSV={exportRows} />
         </div>
       </div>
       <section className="metrics-grid">
-        <StatCard icon={ArrowUpDown} tone="green" tag="Settled shipments" label="Paid shipment revenue" value={formatKenyanCurrency(totalRevenue)} caption="Paid waybill charges in this station scope" href="#shipment-revenue-table" />
-        <StatCard icon={Package} tone="blue" tag="Settled shipments" label="Paid waybills" value={revenueRows.length} unit="shipments" caption="Manual payment marks or paid invoices" href="#shipment-revenue-table" />
-        <StatCard icon={ShieldCheck} tone="purple" tag="Delivery complete" label="Delivered and paid" value={deliveredAndPaid.length} unit="shipments" caption="Delivered waybills with settled payment" href="#shipment-revenue-table" />
-        <StatCard icon={Clock3} tone="orange" tag="Follow-up" label="Delivered, unpaid" value={deliveredAwaitingPayment} unit="shipments" caption="Delivered waybills not yet marked paid" href="#shipment-revenue-table" />
+        <StatCard
+          icon={ArrowUpDown}
+          tone="green"
+          tag="Settled shipments"
+          label="Paid shipment revenue"
+          value={formatKenyanCurrency(totalRevenue)}
+          caption="Paid waybill charges in this station scope"
+          href="#shipment-revenue-table"
+        />
+        <StatCard
+          icon={Package}
+          tone="blue"
+          tag="Settled shipments"
+          label="Paid waybills"
+          value={revenueRows.length}
+          unit="shipments"
+          caption="Manual payment marks or paid invoices"
+          href="#shipment-revenue-table"
+        />
+        <StatCard
+          icon={ShieldCheck}
+          tone="purple"
+          tag="Delivery complete"
+          label="Delivered and paid"
+          value={deliveredAndPaid.length}
+          unit="shipments"
+          caption="Delivered waybills with settled payment"
+          href="#shipment-revenue-table"
+        />
+        <StatCard
+          icon={Clock3}
+          tone="orange"
+          tag="Follow-up"
+          label="Delivered, unpaid"
+          value={deliveredAwaitingPayment}
+          unit="shipments"
+          caption="Delivered waybills not yet marked paid"
+          href="#shipment-revenue-table"
+        />
       </section>
       <section className="panel full-table-panel" id="shipment-revenue-table">
         <div className="panel-heading">
           <div>
             <h2>Paid shipment revenue</h2>
-            <p>Station attribution uses the shipment destination, matching the finance ledger entry.</p>
+            <p>
+              Station attribution uses the shipment destination, matching the
+              finance ledger entry.
+            </p>
           </div>
         </div>
         <DataTable
@@ -2661,40 +3294,73 @@ function RevenueReportSummary({
             <div className="table-toolbar">
               <label className="search-field module-search">
                 <Search size={15} />
-                <input aria-label="Search revenue report" placeholder="Search waybill, customer or station..." value={query} onChange={(event) => setQuery(event.target.value)} />
+                <input
+                  aria-label="Search revenue report"
+                  placeholder="Search waybill, customer or station..."
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
               </label>
             </div>
           }
         >
           <thead>
-            <tr><th>Waybill</th><th>Sender</th><th>Recipient</th><th>Station</th><th>Shipment status</th><th>Payment source</th><th>Method</th><th>Revenue</th></tr>
+            <tr>
+              <th>Waybill</th>
+              <th>Sender</th>
+              <th>Recipient</th>
+              <th>Station</th>
+              <th>Shipment status</th>
+              <th>Payment source</th>
+              <th>Method</th>
+              <th>Revenue</th>
+            </tr>
           </thead>
           <tbody>
-            {matchingRows.map(({ shipment, station, paymentSource, amount }) => (
-              <tr key={shipment.id}>
-                <td><strong>{shipment.id}</strong></td>
-                <td>{shipment.sender}</td>
-                <td>{shipment.recipient}</td>
-                <td>{station}</td>
-                <td>{shipment.status}</td>
-                <td>{paymentSource}</td>
-                <td>{shipment.paymentMethod || "—"}</td>
-                <td className="strong-cell">{formatKenyanCurrency(amount)}</td>
-              </tr>
-            ))}
+            {matchingRows.map(
+              ({ shipment, station, paymentSource, amount }) => (
+                <tr key={shipment.id}>
+                  <td>
+                    <strong>{shipment.id}</strong>
+                  </td>
+                  <td>{shipment.sender}</td>
+                  <td>{shipment.recipient}</td>
+                  <td>{station}</td>
+                  <td>{shipment.status}</td>
+                  <td>{paymentSource}</td>
+                  <td>{shipment.paymentMethod || "—"}</td>
+                  <td className="strong-cell">
+                    {formatKenyanCurrency(amount)}
+                  </td>
+                </tr>
+              ),
+            )}
             {!matchingRows.length && (
-              <tr><td className="empty-row" colSpan={8}><TableEmptyState
-                icon={Package}
-                title={revenueRows.length ? "No revenue rows match this search" : "No paid shipment revenue yet"}
-                description={revenueRows.length
-                  ? "Try another waybill, customer or station."
-                  : "Waybills marked paid, or invoices settled by verified payments, will appear here."}
-              /></td></tr>
+              <tr>
+                <td className="empty-row" colSpan={8}>
+                  <TableEmptyState
+                    icon={Package}
+                    title={
+                      revenueRows.length
+                        ? "No revenue rows match this search"
+                        : "No paid shipment revenue yet"
+                    }
+                    description={
+                      revenueRows.length
+                        ? "Try another waybill, customer or station."
+                        : "Waybills marked paid, or invoices settled by verified payments, will appear here."
+                    }
+                  />
+                </td>
+              </tr>
             )}
           </tbody>
         </DataTable>
       </section>
-      <p className="cashflow-disclaimer">“Manually recorded” payments are not provider-verified. Verified invoice payments are included only when the linked invoice is fully settled.</p>
+      <p className="cashflow-disclaimer">
+        “Manually recorded” payments are not provider-verified. Verified invoice
+        payments are included only when the linked invoice is fully settled.
+      </p>
     </>
   );
 }
@@ -2727,46 +3393,134 @@ function FinancialOverviewSummary({
     }, new Map<string, { count: number; amount: number }>()),
     ([station, totals]) => ({ station, ...totals }),
   ).sort((left, right) => right.amount - left.amount);
-  const deliveredAndPaid = revenueRows.filter((row) => row.shipment.status === "Delivered").length;
+  const deliveredAndPaid = revenueRows.filter(
+    (row) => row.shipment.status === "Delivered",
+  ).length;
   const recordedExpenses = entries
     .filter((entry) => entry.type === "Expense")
     .reduce((total, entry) => total + entry.amount, 0);
-  const totalRevenue = revenueRows.reduce((total, row) => total + row.amount, 0);
+  const totalRevenue = revenueRows.reduce(
+    (total, row) => total + row.amount,
+    0,
+  );
 
   return (
     <>
       <div className="welcome-row page-title-row module-title-row finance-report-title-row">
         <div>
-          <p className="eyebrow">{module.groupTitle} / {module.title}</p>
+          <p className="eyebrow">
+            {module.groupTitle} / {module.title}
+          </p>
           <h1>{module.title}</h1>
-          <p className="page-intro">Track settled shipment revenue and recorded operating expenses across the business.</p>
+          <p className="page-intro">
+            Track settled shipment revenue and recorded operating expenses
+            across the business.
+          </p>
         </div>
         <div className="welcome-actions">
-          <FinanceStationFilter stations={stations} value={stationFilter} onChange={onStationChange} />
-          <button className="button button-outline" onClick={() => window.print()}><FileText size={15} /> Print</button>
+          <FinanceStationFilter
+            stations={stations}
+            value={stationFilter}
+            onChange={onStationChange}
+          />
+          <ExportMenu filename={module.key} />
         </div>
       </div>
       <section className="metrics-grid">
-        <StatCard icon={ArrowUpDown} tone="green" tag="Revenue" label="Paid shipment revenue" value={formatKenyanCurrency(totalRevenue)} caption="Recognized from settled waybills" href="#finance-revenue-by-station" />
-        <StatCard icon={Package} tone="blue" tag="Revenue" label="Paid waybills" value={revenueRows.length} unit="shipments" caption="All paid shipments in scope" href="#finance-revenue-by-station" />
-        <StatCard icon={ShieldCheck} tone="purple" tag="Delivered" label="Delivered and paid" value={deliveredAndPaid} unit="shipments" caption="Completed, settled shipments" href="#finance-revenue-by-station" />
-        <StatCard icon={FileText} tone="orange" tag="Expenses" label="Recorded expenses" value={formatKenyanCurrency(recordedExpenses)} caption="Finance ledger entries in scope" href="#finance-revenue-by-station" />
+        <StatCard
+          icon={ArrowUpDown}
+          tone="green"
+          tag="Revenue"
+          label="Paid shipment revenue"
+          value={formatKenyanCurrency(totalRevenue)}
+          caption="Recognized from settled waybills"
+          href="#finance-revenue-by-station"
+        />
+        <StatCard
+          icon={Package}
+          tone="blue"
+          tag="Revenue"
+          label="Paid waybills"
+          value={revenueRows.length}
+          unit="shipments"
+          caption="All paid shipments in scope"
+          href="#finance-revenue-by-station"
+        />
+        <StatCard
+          icon={ShieldCheck}
+          tone="purple"
+          tag="Delivered"
+          label="Delivered and paid"
+          value={deliveredAndPaid}
+          unit="shipments"
+          caption="Completed, settled shipments"
+          href="#finance-revenue-by-station"
+        />
+        <StatCard
+          icon={FileText}
+          tone="orange"
+          tag="Expenses"
+          label="Recorded expenses"
+          value={formatKenyanCurrency(recordedExpenses)}
+          caption="Finance ledger entries in scope"
+          href="#finance-revenue-by-station"
+        />
       </section>
-      <section className="panel full-table-panel" id="finance-revenue-by-station">
+      <section
+        className="panel full-table-panel"
+        id="finance-revenue-by-station"
+      >
         <div className="panel-heading">
-          <div><h2>Revenue by station</h2><p>Revenue follows the destination station recorded on the shipment.</p></div>
+          <div>
+            <h2>Revenue by station</h2>
+            <p>
+              Revenue follows the destination station recorded on the shipment.
+            </p>
+          </div>
         </div>
-        <DataTable ariaLabel="Shipment revenue by station" tableClassName="shipment-table module-record-table">
-          <thead><tr><th>#</th><th>Station</th><th>Paid waybills</th><th>Revenue</th></tr></thead>
+        <DataTable
+          ariaLabel="Shipment revenue by station"
+          tableClassName="shipment-table module-record-table"
+        >
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Station</th>
+              <th>Paid waybills</th>
+              <th>Revenue</th>
+            </tr>
+          </thead>
           <tbody>
             {revenueByStation.map((row, index) => (
-              <tr key={row.station}><td>{index + 1}</td><td><strong>{row.station}</strong></td><td>{row.count}</td><td className="strong-cell">{formatKenyanCurrency(row.amount)}</td></tr>
+              <tr key={row.station}>
+                <td>{index + 1}</td>
+                <td>
+                  <strong>{row.station}</strong>
+                </td>
+                <td>{row.count}</td>
+                <td className="strong-cell">
+                  {formatKenyanCurrency(row.amount)}
+                </td>
+              </tr>
             ))}
-            {!revenueByStation.length && <tr><td className="empty-row" colSpan={4}><TableEmptyState icon={Package} title="No paid shipment revenue yet" description="Revenue will be summarized here when waybills are marked paid or invoices are fully settled." /></td></tr>}
+            {!revenueByStation.length && (
+              <tr>
+                <td className="empty-row" colSpan={4}>
+                  <TableEmptyState
+                    icon={Package}
+                    title="No paid shipment revenue yet"
+                    description="Revenue will be summarized here when waybills are marked paid or invoices are fully settled."
+                  />
+                </td>
+              </tr>
+            )}
           </tbody>
         </DataTable>
       </section>
-      <p className="cashflow-disclaimer">Shipment revenue and ledger entries are reported separately. Manually recorded shipment payments are not provider-verified.</p>
+      <p className="cashflow-disclaimer">
+        Shipment revenue and ledger entries are reported separately. Manually
+        recorded shipment payments are not provider-verified.
+      </p>
     </>
   );
 }
@@ -2787,7 +3541,9 @@ function FinancialReportSummary({
   onNotify: (message: string) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [typeFilter, setTypeFilter] = useState<"all" | CashflowEntry["type"]>("all");
+  const [typeFilter, setTypeFilter] = useState<"all" | CashflowEntry["type"]>(
+    "all",
+  );
   const filteredEntries = entries
     .filter((entry) => {
       const searchText = [
@@ -2797,9 +3553,13 @@ function FinancialReportSummary({
         entry.station,
         entry.reference,
         entry.description,
-      ].join(" ").toLowerCase();
-      return searchText.includes(query.trim().toLowerCase())
-        && (typeFilter === "all" || entry.type === typeFilter);
+      ]
+        .join(" ")
+        .toLowerCase();
+      return (
+        searchText.includes(query.trim().toLowerCase()) &&
+        (typeFilter === "all" || entry.type === typeFilter)
+      );
     })
     .sort((left, right) => right.date.localeCompare(left.date));
   const incomeTotal = entries
@@ -2811,7 +3571,15 @@ function FinancialReportSummary({
 
   function exportRows() {
     const rows = [
-      ["Date", "Type", "Category", "Station", "Reference", "Description", "Amount (KES)"],
+      [
+        "Date",
+        "Type",
+        "Category",
+        "Station",
+        "Reference",
+        "Description",
+        "Amount (KES)",
+      ],
       ...filteredEntries.map((entry) => [
         entry.date,
         entry.type,
@@ -2823,7 +3591,9 @@ function FinancialReportSummary({
       ]),
     ];
     const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
-    const href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const href = URL.createObjectURL(
+      new Blob([csv], { type: "text/csv;charset=utf-8" }),
+    );
     const link = document.createElement("a");
     link.href = href;
     link.download = `${module.key}-cashflow.csv`;
@@ -2838,30 +3608,58 @@ function FinancialReportSummary({
     <>
       <div className="welcome-row page-title-row module-title-row finance-report-title-row">
         <div>
-          <p className="eyebrow">{module.groupTitle} / {module.title}</p>
+          <p className="eyebrow">
+            {module.groupTitle} / {module.title}
+          </p>
           <h1>{module.title}</h1>
           <p className="page-intro">{descriptionFor(module)}</p>
         </div>
         <div className="toolbar-actions">
-          <FinanceStationFilter stations={stations} value={stationFilter} onChange={onStationChange} />
-          <button className="button button-outline" onClick={() => window.print()}>
-            <FileText size={15} /> Print
-          </button>
-          <button className="button button-outline" onClick={exportRows}>
-            <Download size={15} /> Export CSV
-          </button>
+          <FinanceStationFilter
+            stations={stations}
+            value={stationFilter}
+            onChange={onStationChange}
+          />
+          <ExportMenu filename={module.key} onExportCSV={exportRows} />
         </div>
       </div>
-      <section className="metrics-grid">
-        <StatCard icon={FileText} tone="blue" tag="Recorded" label="Income" value={formatKenyanCurrency(incomeTotal)} caption="Manually recorded income entries" href="#financial-report-table" />
-        <StatCard icon={ShieldCheck} tone="green" tag="Recorded" label="Expenses" value={formatKenyanCurrency(expenseTotal)} caption="Manually recorded expense entries" href="#financial-report-table" />
-        <StatCard icon={ArrowUpDown} tone="purple" tag="Net" label="Net recorded cashflow" value={formatKenyanCurrency(incomeTotal - expenseTotal)} caption="Income less recorded expenses" href="#financial-report-table" />
+      <section className="metrics-grid finance-three-metric-grid">
+        <StatCard
+          icon={FileText}
+          tone="blue"
+          tag="Recorded"
+          label="Income"
+          value={formatKenyanCurrency(incomeTotal)}
+          caption="Manually recorded income entries"
+          href="#financial-report-table"
+        />
+        <StatCard
+          icon={ShieldCheck}
+          tone="green"
+          tag="Recorded"
+          label="Expenses"
+          value={formatKenyanCurrency(expenseTotal)}
+          caption="Manually recorded expense entries"
+          href="#financial-report-table"
+        />
+        <StatCard
+          icon={ArrowUpDown}
+          tone="purple"
+          tag="Net"
+          label="Net recorded cashflow"
+          value={formatKenyanCurrency(incomeTotal - expenseTotal)}
+          caption="Income less recorded expenses"
+          href="#financial-report-table"
+        />
       </section>
       <section className="panel full-table-panel" id="financial-report-table">
         <div className="panel-heading">
           <div>
             <h2>Income and expense activity</h2>
-            <p>These are manually recorded entries, not independently verified settlements or an accounting balance.</p>
+            <p>
+              These are manually recorded entries, not independently verified
+              settlements or an accounting balance.
+            </p>
           </div>
         </div>
         <DataTable
@@ -2882,7 +3680,9 @@ function FinancialReportSummary({
                 aria-label="Filter financial report by type"
                 className="page-size-select"
                 value={typeFilter}
-                onChange={(event) => setTypeFilter(event.target.value as typeof typeFilter)}
+                onChange={(event) =>
+                  setTypeFilter(event.target.value as typeof typeFilter)
+                }
               >
                 <option value="all">All entry types</option>
                 <option value="Income">Income</option>
@@ -2911,7 +3711,9 @@ function FinancialReportSummary({
                 <td>{entry.station}</td>
                 <td>{entry.reference || "—"}</td>
                 <td>{entry.description}</td>
-                <td className="strong-cell">{formatKenyanCurrency(entry.amount)}</td>
+                <td className="strong-cell">
+                  {formatKenyanCurrency(entry.amount)}
+                </td>
               </tr>
             ))}
             {filteredEntries.length === 0 && (
@@ -2919,10 +3721,16 @@ function FinancialReportSummary({
                 <td className="empty-row" colSpan={7}>
                   <TableEmptyState
                     icon={FileText}
-                    title={entries.length ? "No entries match these filters" : "No financial entries yet"}
-                    description={entries.length
-                      ? "Try another search term or entry type."
-                      : "Manually recorded income and expense entries will appear here."}
+                    title={
+                      entries.length
+                        ? "No entries match these filters"
+                        : "No financial entries yet"
+                    }
+                    description={
+                      entries.length
+                        ? "Try another search term or entry type."
+                        : "Manually recorded income and expense entries will appear here."
+                    }
                   />
                 </td>
               </tr>
@@ -2952,7 +3760,8 @@ function CashflowSummary({
   onRecordCashflow: (type: CashflowEntry["type"]) => void;
 }) {
   const [query, setQuery] = useState("");
-  const entryType: CashflowEntry["type"] = module.title === "Income" ? "Income" : "Expense";
+  const entryType: CashflowEntry["type"] =
+    module.title === "Income" ? "Income" : "Expense";
   const moduleEntries = entries
     .filter((entry) => entry.type === entryType)
     .sort((left, right) => right.date.localeCompare(left.date));
@@ -2963,11 +3772,19 @@ function CashflowSummary({
       .includes(query.trim().toLowerCase()),
   );
   const total = moduleEntries.reduce((sum, entry) => sum + entry.amount, 0);
-  const stationCount = new Set(moduleEntries.map((entry) => entry.station)).size;
+  const stationCount = new Set(moduleEntries.map((entry) => entry.station))
+    .size;
 
   function exportRows() {
     const csvRows = [
-      ["Date", "Category", "Station", "Reference", "Description", "Amount (KES)"],
+      [
+        "Date",
+        "Category",
+        "Station",
+        "Reference",
+        "Description",
+        "Amount (KES)",
+      ],
       ...filteredEntries.map((entry) => [
         entry.date,
         entry.category,
@@ -2994,40 +3811,72 @@ function CashflowSummary({
     <>
       <div className="welcome-row page-title-row module-title-row finance-report-title-row">
         <div>
-          <p className="eyebrow">{module.groupTitle} / {module.title}</p>
+          <p className="eyebrow">
+            {module.groupTitle} / {module.title}
+          </p>
           <h1>{module.title}</h1>
           <p className="page-intro">{descriptionFor(module)}</p>
         </div>
         <div className="welcome-actions">
-          <FinanceStationFilter stations={stations} value={stationFilter} onChange={onStationChange} />
-          <button className="button button-outline" onClick={() => window.print()}>
-            <FileText size={15} /> Print
-          </button>
-          <button className="button button-outline" onClick={exportRows}>
-            <Download size={15} /> Export CSV
-          </button>
+          <FinanceStationFilter
+            stations={stations}
+            value={stationFilter}
+            onChange={onStationChange}
+          />
+          <ExportMenu filename={module.key} onExportCSV={exportRows} />
           {canWrite && (
             <button
               className="button button-primary"
               onClick={() => onRecordCashflow(entryType)}
             >
-              <Plus size={15} /> {entryType === "Income" ? "Add income" : "Record expense"}
+              <Plus size={15} />{" "}
+              {entryType === "Income" ? "Add income" : "Record expense"}
             </button>
           )}
         </div>
       </div>
 
-      <section className="metrics-grid">
-        <StatCard icon={FileText} tone="blue" tag="Recorded" label={`${entryType} entries`} value={moduleEntries.length} unit="entries" caption="Tenant finance records" href="#cashflow-entry-records" />
-        <StatCard icon={ShieldCheck} tone="green" tag="Total" label={`Total ${entryType.toLowerCase()}`} value={formatKenyanCurrency(total)} unit="" caption="Recorded amount" href="#cashflow-entry-records" />
-        <StatCard icon={MapPin} tone="purple" tag="Stations" label="Locations" value={stationCount} unit="stations" caption="Stations with recorded activity" href="#cashflow-entry-records" />
+      <section className="metrics-grid finance-three-metric-grid">
+        <StatCard
+          icon={FileText}
+          tone="blue"
+          tag="Recorded"
+          label={`${entryType} entries`}
+          value={moduleEntries.length}
+          unit="entries"
+          caption="Tenant finance records"
+          href="#cashflow-entry-records"
+        />
+        <StatCard
+          icon={ShieldCheck}
+          tone="green"
+          tag="Total"
+          label={`Total ${entryType.toLowerCase()}`}
+          value={formatKenyanCurrency(total)}
+          unit=""
+          caption="Recorded amount"
+          href="#cashflow-entry-records"
+        />
+        <StatCard
+          icon={MapPin}
+          tone="purple"
+          tag="Stations"
+          label="Locations"
+          value={stationCount}
+          unit="stations"
+          caption="Stations with recorded activity"
+          href="#cashflow-entry-records"
+        />
       </section>
 
       <section className="panel full-table-panel" id="cashflow-entry-records">
         <div className="panel-heading">
           <div>
             <h2>{module.title} entries</h2>
-            <p>Recorded {entryType.toLowerCase()} activity from tenant finance records.</p>
+            <p>
+              Recorded {entryType.toLowerCase()} activity from tenant finance
+              records.
+            </p>
           </div>
         </div>
         <DataTable
@@ -3067,7 +3916,9 @@ function CashflowSummary({
                 <td>{entry.station}</td>
                 <td>{entry.reference || "—"}</td>
                 <td>{entry.description}</td>
-                <td className="strong-cell">{formatKenyanCurrency(entry.amount)}</td>
+                <td className="strong-cell">
+                  {formatKenyanCurrency(entry.amount)}
+                </td>
               </tr>
             ))}
             {filteredEntries.length === 0 && (
@@ -3075,10 +3926,16 @@ function CashflowSummary({
                 <td className="empty-row" colSpan={7}>
                   <TableEmptyState
                     icon={FileText}
-                    title={moduleEntries.length ? "No entries match this search" : `No ${entryType.toLowerCase()} entries yet`}
-                    description={moduleEntries.length
-                      ? "Try another search term."
-                      : `Recorded ${entryType.toLowerCase()} activity will appear here.`}
+                    title={
+                      moduleEntries.length
+                        ? "No entries match this search"
+                        : `No ${entryType.toLowerCase()} entries yet`
+                    }
+                    description={
+                      moduleEntries.length
+                        ? "Try another search term."
+                        : `Recorded ${entryType.toLowerCase()} activity will appear here.`
+                    }
                   />
                 </td>
               </tr>
@@ -3100,14 +3957,13 @@ function financeRecordDate(record: ModuleRecord, field: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
 }
 
-function financeStationMatches(
-  station: string,
-  stationFilter: string,
-) {
-  return stationFilter === "all"
-    || !station
-    || station.toLowerCase() === "network-wide"
-    || station.toLowerCase() === stationFilter.toLowerCase();
+function financeStationMatches(station: string, stationFilter: string) {
+  return (
+    stationFilter === "all" ||
+    !station ||
+    station.toLowerCase() === "network-wide" ||
+    station.toLowerCase() === stationFilter.toLowerCase()
+  );
 }
 
 function invoiceStation(invoice: ModuleRecord, shipments: Shipment[]) {
@@ -3133,15 +3989,17 @@ function AccountsReceivableSummary({
 }) {
   const invoiceModuleKey = moduleByTitle.get("Invoices")?.key;
   const paymentModuleKey = moduleByTitle.get("Payments")?.key;
-  const invoices = records.filter((record) =>
-    record.moduleKey === invoiceModuleKey
-    && !["draft", "cancelled", "void"].includes(record.status.toLowerCase())
-    && financeStationMatches(invoiceStation(record, shipments), stationFilter),
+  const invoices = records.filter(
+    (record) =>
+      record.moduleKey === invoiceModuleKey &&
+      !["draft", "cancelled", "void"].includes(record.status.toLowerCase()) &&
+      financeStationMatches(invoiceStation(record, shipments), stationFilter),
   );
-  const verifiedPayments = records.filter((record) =>
-    record.moduleKey === paymentModuleKey
-    && record.status.toLowerCase() === "verified"
-    && record.fields.invoiceId,
+  const verifiedPayments = records.filter(
+    (record) =>
+      record.moduleKey === paymentModuleKey &&
+      record.status.toLowerCase() === "verified" &&
+      record.fields.invoiceId,
   );
   const customers = new Map(records.map((record) => [record.id, record.name]));
   const today = new Date().toISOString().slice(0, 10);
@@ -3150,10 +4008,13 @@ function AccountsReceivableSummary({
     const verifiedPaid = verifiedPayments
       .filter((payment) => payment.fields.invoiceId === invoice.id)
       .reduce((sum, payment) => sum + financeRecordAmount(payment), 0);
-    const paid = Math.min(amount, Math.max(
-      verifiedPaid,
-      invoice.status.toLowerCase() === "paid" ? amount : 0,
-    ));
+    const paid = Math.min(
+      amount,
+      Math.max(
+        verifiedPaid,
+        invoice.status.toLowerCase() === "paid" ? amount : 0,
+      ),
+    );
     const balance = Math.max(0, amount - paid);
     const dueDate = financeRecordDate(invoice, "dueDate");
     const overdue = balance > 0 && dueDate !== "" && dueDate < today;
@@ -3179,50 +4040,125 @@ function AccountsReceivableSummary({
         <div>
           <p className="eyebrow">Finance & Accounting / Accounts Receivable</p>
           <h1>Accounts Receivable</h1>
-          <p className="page-intro">Outstanding issued customer invoices, net of verified or explicitly paid invoice amounts.</p>
+          <p className="page-intro">
+            Outstanding issued customer invoices, net of verified or explicitly
+            paid invoice amounts.
+          </p>
         </div>
         <div className="toolbar-actions">
-          <FinanceStationFilter stations={stations} value={stationFilter} onChange={onStationChange} />
-          <button className="button button-outline" onClick={() => window.print()}>
-            <FileText size={15} /> Print
-          </button>
+          <FinanceStationFilter
+            stations={stations}
+            value={stationFilter}
+            onChange={onStationChange}
+          />
+          <ExportMenu filename="accounts-receivable" />
         </div>
       </div>
-      <section className="metrics-grid">
-        <StatCard icon={FileText} tone="blue" tag="Customer invoices" label="Issued invoices" value={rows.length} unit="invoices" caption="Draft and cancelled invoices excluded" href="#accounts-receivable-table" />
-        <StatCard icon={Clock3} tone="orange" tag="Open balance" label="Outstanding" value={formatKenyanCurrency(outstanding)} caption={`${openCount} invoices with a balance`} href="#accounts-receivable-table" />
-        <StatCard icon={ShieldCheck} tone="purple" tag="Past due" label="Overdue balance" value={formatKenyanCurrency(overdueBalance)} caption="Open invoices past their due date" href="#accounts-receivable-table" />
+      <section className="metrics-grid finance-three-metric-grid">
+        <StatCard
+          icon={FileText}
+          tone="blue"
+          tag="Customer invoices"
+          label="Issued invoices"
+          value={rows.length}
+          unit="invoices"
+          caption="Draft and cancelled invoices excluded"
+          href="#accounts-receivable-table"
+        />
+        <StatCard
+          icon={Clock3}
+          tone="orange"
+          tag="Open balance"
+          label="Outstanding"
+          value={formatKenyanCurrency(outstanding)}
+          caption={`${openCount} invoices with a balance`}
+          href="#accounts-receivable-table"
+        />
+        <StatCard
+          icon={ShieldCheck}
+          tone="purple"
+          tag="Past due"
+          label="Overdue balance"
+          value={formatKenyanCurrency(overdueBalance)}
+          caption="Open invoices past their due date"
+          href="#accounts-receivable-table"
+        />
       </section>
-      <section className="panel full-table-panel" id="accounts-receivable-table">
+      <section
+        className="panel full-table-panel"
+        id="accounts-receivable-table"
+      >
         <div className="panel-heading">
           <div>
             <h2>Customer invoice balances</h2>
-            <p>Only payments marked Verified reduce an invoice balance; manually marked Paid invoices are identified by their invoice status.</p>
+            <p>
+              Only payments marked Verified reduce an invoice balance; manually
+              marked Paid invoices are identified by their invoice status.
+            </p>
           </div>
         </div>
-        <DataTable ariaLabel="Accounts receivable invoice balances" tableClassName="shipment-table module-record-table">
+        <DataTable
+          ariaLabel="Accounts receivable invoice balances"
+          tableClassName="shipment-table module-record-table"
+        >
           <thead>
-            <tr><th>Invoice</th><th>Customer</th><th>Station</th><th>Due date</th><th>Invoice amount</th><th>Paid</th><th>Outstanding</th><th>Status</th></tr>
+            <tr>
+              <th>Invoice</th>
+              <th>Customer</th>
+              <th>Station</th>
+              <th>Due date</th>
+              <th>Invoice amount</th>
+              <th>Paid</th>
+              <th>Outstanding</th>
+              <th>Status</th>
+            </tr>
           </thead>
           <tbody>
-            {rows.map(({ invoice, amount, paid, balance, dueDate, overdue, station }) => (
-              <tr key={invoice.id}>
-                <td><strong>{invoice.name}</strong><span className="cell-caption">{invoice.reference || invoice.id}</span></td>
-                <td>{customers.get(invoice.fields.customerId) || invoice.fields.customer || "—"}</td>
-                <td>{station || "Network-wide"}</td>
-                <td>{dueDate || "—"}</td>
-                <td>{formatKenyanCurrency(amount)}</td>
-                <td>{formatKenyanCurrency(paid)}</td>
-                <td className="strong-cell">{formatKenyanCurrency(balance)}</td>
-                <td><StatusTag status={overdue ? "Overdue" : invoice.status} /></td>
-              </tr>
-            ))}
+            {rows.map(
+              ({
+                invoice,
+                amount,
+                paid,
+                balance,
+                dueDate,
+                overdue,
+                station,
+              }) => (
+                <tr key={invoice.id}>
+                  <td>
+                    <strong>{invoice.name}</strong>
+                    <span className="cell-caption">
+                      {invoice.reference || invoice.id}
+                    </span>
+                  </td>
+                  <td>
+                    {customers.get(invoice.fields.customerId) ||
+                      invoice.fields.customer ||
+                      "—"}
+                  </td>
+                  <td>{station || "Network-wide"}</td>
+                  <td>{dueDate || "—"}</td>
+                  <td>{formatKenyanCurrency(amount)}</td>
+                  <td>{formatKenyanCurrency(paid)}</td>
+                  <td className="strong-cell">
+                    {formatKenyanCurrency(balance)}
+                  </td>
+                  <td>
+                    <StatusTag status={overdue ? "Overdue" : invoice.status} />
+                  </td>
+                </tr>
+              ),
+            )}
             {!rows.length && (
-              <tr><td className="empty-row" colSpan={8}><TableEmptyState
-                icon={FileText}
-                title="No issued customer invoices"
-                description="Issued invoices linked to customer accounts will appear here. Draft and cancelled invoices are excluded."
-              /></td></tr>
+              <tr>
+                <td className="empty-row" colSpan={8}>
+                  <TableEmptyState
+                    icon={FileText}
+                    title="No issued customer invoices"
+                    description="Issued invoices linked to customer accounts will appear here. Draft and cancelled invoices are excluded."
+                  />
+                </td>
+              </tr>
             )}
           </tbody>
         </DataTable>
@@ -3244,15 +4180,17 @@ function AccountsPayableSummary({
 }) {
   const invoiceModuleKey = moduleByTitle.get("Supplier Invoices")?.key;
   const paymentModuleKey = moduleByTitle.get("Supplier Payments")?.key;
-  const invoices = records.filter((record) =>
-    record.moduleKey === invoiceModuleKey
-    && !["draft", "cancelled", "void"].includes(record.status.toLowerCase())
-    && financeStationMatches(recordStationName(record), stationFilter),
+  const invoices = records.filter(
+    (record) =>
+      record.moduleKey === invoiceModuleKey &&
+      !["draft", "cancelled", "void"].includes(record.status.toLowerCase()) &&
+      financeStationMatches(recordStationName(record), stationFilter),
   );
-  const paidPayments = records.filter((record) =>
-    record.moduleKey === paymentModuleKey
-    && record.status.toLowerCase() === "paid"
-    && record.fields.invoiceId,
+  const paidPayments = records.filter(
+    (record) =>
+      record.moduleKey === paymentModuleKey &&
+      record.status.toLowerCase() === "paid" &&
+      record.fields.invoiceId,
   );
   const suppliers = new Map(records.map((record) => [record.id, record.name]));
   const today = new Date().toISOString().slice(0, 10);
@@ -3281,50 +4219,109 @@ function AccountsPayableSummary({
         <div>
           <p className="eyebrow">Finance & Accounting / Accounts Payable</p>
           <h1>Accounts Payable</h1>
-          <p className="page-intro">Supplier invoice balances after payments recorded as Paid.</p>
+          <p className="page-intro">
+            Supplier invoice balances after payments recorded as Paid.
+          </p>
         </div>
         <div className="toolbar-actions">
-          <FinanceStationFilter stations={stations} value={stationFilter} onChange={onStationChange} />
-          <button className="button button-outline" onClick={() => window.print()}>
-            <FileText size={15} /> Print
-          </button>
+          <FinanceStationFilter
+            stations={stations}
+            value={stationFilter}
+            onChange={onStationChange}
+          />
+          <ExportMenu filename="accounts-payable" />
         </div>
       </div>
-      <section className="metrics-grid">
-        <StatCard icon={FileText} tone="blue" tag="Supplier invoices" label="Invoices" value={rows.length} unit="invoices" caption="Draft and cancelled invoices excluded" href="#accounts-payable-table" />
-        <StatCard icon={Clock3} tone="orange" tag="Payable balance" label="Outstanding" value={formatKenyanCurrency(outstanding)} caption={`${openCount} invoices with a balance`} href="#accounts-payable-table" />
-        <StatCard icon={ShieldCheck} tone="purple" tag="Past due" label="Overdue balance" value={formatKenyanCurrency(overdueBalance)} caption="Open supplier invoices past due" href="#accounts-payable-table" />
+      <section className="metrics-grid finance-three-metric-grid">
+        <StatCard
+          icon={FileText}
+          tone="blue"
+          tag="Supplier invoices"
+          label="Invoices"
+          value={rows.length}
+          unit="invoices"
+          caption="Draft and cancelled invoices excluded"
+          href="#accounts-payable-table"
+        />
+        <StatCard
+          icon={Clock3}
+          tone="orange"
+          tag="Payable balance"
+          label="Outstanding"
+          value={formatKenyanCurrency(outstanding)}
+          caption={`${openCount} invoices with a balance`}
+          href="#accounts-payable-table"
+        />
+        <StatCard
+          icon={ShieldCheck}
+          tone="purple"
+          tag="Past due"
+          label="Overdue balance"
+          value={formatKenyanCurrency(overdueBalance)}
+          caption="Open supplier invoices past due"
+          href="#accounts-payable-table"
+        />
       </section>
       <section className="panel full-table-panel" id="accounts-payable-table">
         <div className="panel-heading">
           <div>
             <h2>Supplier invoice balances</h2>
-            <p>Only supplier payments marked Paid are deducted. This is an operational payable view, not a reconciled ledger.</p>
+            <p>
+              Only supplier payments marked Paid are deducted. This is an
+              operational payable view, not a reconciled ledger.
+            </p>
           </div>
         </div>
-        <DataTable ariaLabel="Accounts payable supplier invoice balances" tableClassName="shipment-table module-record-table">
+        <DataTable
+          ariaLabel="Accounts payable supplier invoice balances"
+          tableClassName="shipment-table module-record-table"
+        >
           <thead>
-            <tr><th>Supplier invoice</th><th>Supplier</th><th>Station</th><th>Due date</th><th>Invoice amount</th><th>Paid</th><th>Outstanding</th><th>Status</th></tr>
+            <tr>
+              <th>Supplier invoice</th>
+              <th>Supplier</th>
+              <th>Station</th>
+              <th>Due date</th>
+              <th>Invoice amount</th>
+              <th>Paid</th>
+              <th>Outstanding</th>
+              <th>Status</th>
+            </tr>
           </thead>
           <tbody>
-            {rows.map(({ invoice, amount, paid, balance, dueDate, overdue }) => (
-              <tr key={invoice.id}>
-                <td><strong>{invoice.name}</strong><span className="cell-caption">{invoice.reference || invoice.id}</span></td>
-                <td>{suppliers.get(invoice.fields.supplierId) || "—"}</td>
-                <td>{recordStationName(invoice) || "Network-wide"}</td>
-                <td>{dueDate || "—"}</td>
-                <td>{formatKenyanCurrency(amount)}</td>
-                <td>{formatKenyanCurrency(paid)}</td>
-                <td className="strong-cell">{formatKenyanCurrency(balance)}</td>
-                <td><StatusTag status={overdue ? "Overdue" : invoice.status} /></td>
-              </tr>
-            ))}
+            {rows.map(
+              ({ invoice, amount, paid, balance, dueDate, overdue }) => (
+                <tr key={invoice.id}>
+                  <td>
+                    <strong>{invoice.name}</strong>
+                    <span className="cell-caption">
+                      {invoice.reference || invoice.id}
+                    </span>
+                  </td>
+                  <td>{suppliers.get(invoice.fields.supplierId) || "—"}</td>
+                  <td>{recordStationName(invoice) || "Network-wide"}</td>
+                  <td>{dueDate || "—"}</td>
+                  <td>{formatKenyanCurrency(amount)}</td>
+                  <td>{formatKenyanCurrency(paid)}</td>
+                  <td className="strong-cell">
+                    {formatKenyanCurrency(balance)}
+                  </td>
+                  <td>
+                    <StatusTag status={overdue ? "Overdue" : invoice.status} />
+                  </td>
+                </tr>
+              ),
+            )}
             {!rows.length && (
-              <tr><td className="empty-row" colSpan={8}><TableEmptyState
-                icon={FileText}
-                title="No supplier invoices"
-                description="Approved supplier invoices will appear here with payment totals and remaining balances."
-              /></td></tr>
+              <tr>
+                <td className="empty-row" colSpan={8}>
+                  <TableEmptyState
+                    icon={FileText}
+                    title="No supplier invoices"
+                    description="Approved supplier invoices will appear here with payment totals and remaining balances."
+                  />
+                </td>
+              </tr>
             )}
           </tbody>
         </DataTable>
@@ -3347,10 +4344,12 @@ function GeneralLedgerSummary({
   onStationChange: (station: string) => void;
 }) {
   const journalModuleKey = moduleByTitle.get("Journal Entries")?.key;
-  const journalDrafts = records.filter((record) =>
-    record.moduleKey === journalModuleKey
-    && record.status.toLowerCase() === "draft"
-    && (stationFilter === "all" || recordMatchesStationScope(record, stationFilter)),
+  const journalDrafts = records.filter(
+    (record) =>
+      record.moduleKey === journalModuleKey &&
+      record.status.toLowerCase() === "draft" &&
+      (stationFilter === "all" ||
+        recordMatchesStationScope(record, stationFilter)),
   );
   const income = entries
     .filter((entry) => entry.type === "Income")
@@ -3365,24 +4364,77 @@ function GeneralLedgerSummary({
         <div>
           <p className="eyebrow">Finance & Accounting / General Ledger</p>
           <h1>General Ledger</h1>
-          <p className="page-intro">Review recorded cashflow entries and unposted journal drafts. Account balances are not available in this view.</p>
+          <p className="page-intro">
+            Review recorded cashflow entries and unposted journal drafts.
+            Account balances are not available in this view.
+          </p>
         </div>
         <div className="toolbar-actions">
-          <FinanceStationFilter stations={stations} value={stationFilter} onChange={onStationChange} />
-          <button className="button button-outline" onClick={() => window.print()}><FileText size={15} /> Print</button>
+          <FinanceStationFilter
+            stations={stations}
+            value={stationFilter}
+            onChange={onStationChange}
+          />
+          <ExportMenu filename="general-ledger" />
         </div>
       </div>
-      <section className="metrics-grid">
-        <StatCard icon={FileText} tone="blue" tag="Recorded" label="Cashflow entries" value={entries.length} unit="entries" caption="Income and expenses recorded in the tenant ledger" href="#general-ledger-entries" />
-        <StatCard icon={ShieldCheck} tone="green" tag="Income" label="Recorded income" value={formatKenyanCurrency(income)} caption="Cashflow entries only; not accrual accounting" href="#general-ledger-entries" />
-        <StatCard icon={Clock3} tone="orange" tag="Drafts" label="Unposted journals" value={journalDrafts.length} unit="drafts" caption="Journal drafts are excluded from ledger totals" href="#journal-drafts" />
+      <section className="metrics-grid finance-three-metric-grid">
+        <StatCard
+          icon={FileText}
+          tone="blue"
+          tag="Recorded"
+          label="Cashflow entries"
+          value={entries.length}
+          unit="entries"
+          caption="Income and expenses recorded in the tenant ledger"
+          href="#general-ledger-entries"
+        />
+        <StatCard
+          icon={ShieldCheck}
+          tone="green"
+          tag="Income"
+          label="Recorded income"
+          value={formatKenyanCurrency(income)}
+          caption="Cashflow entries only; not accrual accounting"
+          href="#general-ledger-entries"
+        />
+        <StatCard
+          icon={Clock3}
+          tone="orange"
+          tag="Drafts"
+          label="Unposted journals"
+          value={journalDrafts.length}
+          unit="drafts"
+          caption="Journal drafts are excluded from ledger totals"
+          href="#journal-drafts"
+        />
       </section>
       <section className="panel full-table-panel" id="general-ledger-entries">
         <div className="panel-heading">
-          <div><h2>Recorded finance entries</h2><p>These operational entries are not balanced journal lines or account-level balances.</p></div>
+          <div>
+            <h2>Recorded finance entries</h2>
+            <p>
+              These operational entries are not balanced journal lines or
+              account-level balances.
+            </p>
+          </div>
         </div>
-        <DataTable ariaLabel="General ledger cashflow entries" tableClassName="shipment-table module-record-table">
-          <thead><tr><th>Date</th><th>Entry type</th><th>Category</th><th>Station</th><th>Reference</th><th>Description</th><th>Debit</th><th>Credit</th></tr></thead>
+        <DataTable
+          ariaLabel="General ledger cashflow entries"
+          tableClassName="shipment-table module-record-table"
+        >
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Entry type</th>
+              <th>Category</th>
+              <th>Station</th>
+              <th>Reference</th>
+              <th>Description</th>
+              <th>Debit</th>
+              <th>Credit</th>
+            </tr>
+          </thead>
           <tbody>
             {entries.map((entry) => (
               <tr key={entry.id}>
@@ -3392,52 +4444,192 @@ function GeneralLedgerSummary({
                 <td>{entry.station}</td>
                 <td>{entry.reference || "—"}</td>
                 <td>{entry.description}</td>
-                <td>{entry.type === "Expense" ? formatKenyanCurrency(entry.amount) : "—"}</td>
-                <td>{entry.type === "Income" ? formatKenyanCurrency(entry.amount) : "—"}</td>
+                <td>
+                  {entry.type === "Expense"
+                    ? formatKenyanCurrency(entry.amount)
+                    : "—"}
+                </td>
+                <td>
+                  {entry.type === "Income"
+                    ? formatKenyanCurrency(entry.amount)
+                    : "—"}
+                </td>
               </tr>
             ))}
             {!entries.length && (
-              <tr><td className="empty-row" colSpan={8}><TableEmptyState
-                icon={FileText}
-                title="No recorded finance entries"
-                description="Income and expense activity will appear here after it is recorded."
-              /></td></tr>
+              <tr>
+                <td className="empty-row" colSpan={8}>
+                  <TableEmptyState
+                    icon={FileText}
+                    title="No recorded finance entries"
+                    description="Income and expense activity will appear here after it is recorded."
+                  />
+                </td>
+              </tr>
             )}
           </tbody>
         </DataTable>
       </section>
-      <section className="panel full-table-panel" id="journal-drafts">
+      <section className="panel full-table-panel mt-3" id="journal-drafts">
         <div className="panel-heading">
-          <div><h2>Journal drafts</h2><p>Drafts are review notes and do not post to the ledger.</p></div>
+          <div>
+            <h2>Journal drafts</h2>
+            <p>Drafts are review notes and do not post to the ledger.</p>
+          </div>
         </div>
-        <DataTable ariaLabel="Unposted journal drafts" tableClassName="shipment-table module-record-table">
-          <thead><tr><th>Journal</th><th>Reference</th><th>Prepared by</th><th>Debit total</th><th>Credit total</th><th>Status</th></tr></thead>
+        <DataTable
+          ariaLabel="Unposted journal drafts"
+          tableClassName="shipment-table module-record-table"
+        >
+          <thead>
+            <tr>
+              <th>Journal</th>
+              <th>Reference</th>
+              <th>Prepared by</th>
+              <th>Debit total</th>
+              <th>Credit total</th>
+              <th>Status</th>
+            </tr>
+          </thead>
           <tbody>
             {journalDrafts.map((record) => (
               <tr key={record.id}>
-                <td><strong>{record.name}</strong></td>
+                <td>
+                  <strong>{record.name}</strong>
+                </td>
                 <td>{record.reference || "—"}</td>
                 <td>{record.owner || "—"}</td>
-                <td>{formatKenyanCurrency(Number(record.fields.debit) || 0)}</td>
-                <td>{formatKenyanCurrency(Number(record.fields.credit) || 0)}</td>
-                <td><StatusTag status={record.status} /></td>
+                <td>
+                  {formatKenyanCurrency(Number(record.fields.debit) || 0)}
+                </td>
+                <td>
+                  {formatKenyanCurrency(Number(record.fields.credit) || 0)}
+                </td>
+                <td>
+                  <StatusTag status={record.status} />
+                </td>
               </tr>
             ))}
             {!journalDrafts.length && (
-              <tr><td className="empty-row" colSpan={6}><TableEmptyState
-                icon={Clock3}
-                title="No journal drafts"
-                description="Draft journals will appear here. Posting and approval are not yet available."
-              /></td></tr>
+              <tr>
+                <td className="empty-row" colSpan={6}>
+                  <TableEmptyState
+                    icon={Clock3}
+                    title="No journal drafts"
+                    description="Draft journals will appear here. Posting and approval are not yet available."
+                  />
+                </td>
+              </tr>
             )}
           </tbody>
         </DataTable>
       </section>
-      <p className="cashflow-disclaimer">The tenant currently stores cashflow entries and journal drafts, but has no posted double-entry journal lines. Do not use this view as a trial balance or statutory ledger.</p>
-      <strong className="sr-only">Recorded expenses: {formatKenyanCurrency(expenses)}</strong>
+      <p className="cashflow-disclaimer">
+        The tenant currently stores cashflow entries and journal drafts, but has
+        no posted double-entry journal lines. Do not use this view as a trial
+        balance or statutory ledger.
+      </p>
+      <strong className="sr-only">
+        Recorded expenses: {formatKenyanCurrency(expenses)}
+      </strong>
     </>
   );
 }
+
+const financialStatementQuickRanges = [
+  "Today",
+  "Yesterday",
+  "This week",
+  "Last week",
+  "This month",
+  "Last month",
+  "Last 3 months",
+  "Last 6 months",
+  "This year",
+] as const;
+
+type FinancialStatementQuickRange =
+  (typeof financialStatementQuickRanges)[number];
+
+function financialStatementRange(
+  range: FinancialStatementQuickRange,
+  today = new Date(),
+) {
+  const end = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  let start: Date;
+
+  switch (range) {
+    case "Today":
+      start = end;
+      break;
+    case "Yesterday":
+      start = new Date(end);
+      start.setDate(start.getDate() - 1);
+      end.setTime(start.getTime());
+      break;
+    case "This week":
+      start = new Date(end);
+      start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+      break;
+    case "Last week":
+      start = new Date(end);
+      start.setDate(start.getDate() - ((start.getDay() + 6) % 7) - 7);
+      end.setTime(start.getTime());
+      end.setDate(end.getDate() + 6);
+      break;
+    case "This month":
+      start = new Date(end.getFullYear(), end.getMonth(), 1);
+      break;
+    case "Last month":
+      start = new Date(end.getFullYear(), end.getMonth() - 1, 1);
+      end.setDate(0);
+      break;
+    case "Last 3 months":
+      start = new Date(end.getFullYear(), end.getMonth() - 2, 1);
+      break;
+    case "Last 6 months":
+      start = new Date(end.getFullYear(), end.getMonth() - 5, 1);
+      break;
+    case "This year":
+      start = new Date(end.getFullYear(), 0, 1);
+      break;
+  }
+
+  return { startDate: localDateValue(start), endDate: localDateValue(end) };
+}
+
+function parseLocalDate(value: string) {
+  const [year, month, day] = value.split("-").map(Number);
+  return new Date(year, month - 1, day);
+}
+
+function formatStatementDate(value: string) {
+  return new Intl.DateTimeFormat("en", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(parseLocalDate(value));
+}
+
+const financialStatementStaticRanges: StaticRange[] =
+  financialStatementQuickRanges.map((label) => ({
+    label,
+    range: () => {
+      const { startDate, endDate } = financialStatementRange(label);
+      return {
+        startDate: parseLocalDate(startDate),
+        endDate: parseLocalDate(endDate),
+      };
+    },
+    isSelected: (selectedRange: Range) => {
+      if (!selectedRange.startDate || !selectedRange.endDate) return false;
+      const dates = financialStatementRange(label);
+      return (
+        localDateValue(selectedRange.startDate) === dates.startDate &&
+        localDateValue(selectedRange.endDate) === dates.endDate
+      );
+    },
+  }));
 
 function FinancialStatementsSummary({
   entries,
@@ -3450,13 +4642,45 @@ function FinancialStatementsSummary({
   stationFilter: string;
   onStationChange: (station: string) => void;
 }) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDateValue(new Date());
   const [startDate, setStartDate] = useState(`${today.slice(0, 4)}-01-01`);
   const [endDate, setEndDate] = useState(today);
-  const periodError = startDate > endDate ? "The start date must be on or before the end date." : "";
-  const periodEntries = periodError
-    ? []
-    : entries.filter((entry) => entry.date >= startDate && entry.date <= endDate);
+  const [dateFilterOpen, setDateFilterOpen] = useState(false);
+  const [draftStartDate, setDraftStartDate] = useState(startDate);
+  const [draftEndDate, setDraftEndDate] = useState(endDate);
+  const [calendarMonths, setCalendarMonths] = useState(2);
+  const periodEntries = entries.filter(
+    (entry) => entry.date >= startDate && entry.date <= endDate,
+  );
+  const validDraftRange =
+    Boolean(draftStartDate && draftEndDate) &&
+    draftStartDate <= draftEndDate;
+
+  useEffect(() => {
+    const updateCalendarMonths = () => {
+      setCalendarMonths(window.matchMedia("(max-width: 1000px)").matches ? 1 : 2);
+    };
+    updateCalendarMonths();
+    window.addEventListener("resize", updateCalendarMonths);
+    return () => window.removeEventListener("resize", updateCalendarMonths);
+  }, []);
+
+  function openDateFilter() {
+    setDraftStartDate(startDate);
+    setDraftEndDate(endDate);
+    setDateFilterOpen(true);
+  }
+
+  function handleDateRangeChange(changes: RangeKeyDict) {
+    const selection = changes.selection;
+    if (selection?.startDate) {
+      setDraftStartDate(localDateValue(selection.startDate));
+    }
+    if (selection?.endDate) {
+      setDraftEndDate(localDateValue(selection.endDate));
+    }
+  }
+
   const totalsByCategory = Array.from(
     periodEntries.reduce((totals, entry) => {
       const current = totals.get(entry.category) ?? { income: 0, expenses: 0 };
@@ -3479,51 +4703,179 @@ function FinancialStatementsSummary({
         <div>
           <p className="eyebrow">Finance & Accounting / Financial Statements</p>
           <h1>Financial Statements</h1>
-          <p className="page-intro">A period-filtered summary of recorded income and expenses, not a balance sheet or statutory accounts.</p>
+          <p className="page-intro">
+            A period-filtered summary of recorded income and expenses, not a
+            balance sheet or statutory accounts.
+          </p>
         </div>
         <div className="toolbar-actions">
-          <FinanceStationFilter stations={stations} value={stationFilter} onChange={onStationChange} />
-          <button className="button button-outline" onClick={() => window.print()}><FileText size={15} /> Print</button>
+          <FinanceStationFilter
+            stations={stations}
+            value={stationFilter}
+            onChange={onStationChange}
+          />
+          <button
+            className="button button-outline"
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={dateFilterOpen}
+            onClick={openDateFilter}
+          >
+            <Filter size={15} /> Filter
+          </button>
+          <ExportMenu filename="financial-statements" />
         </div>
       </div>
-      <section className="panel full-table-panel finance-statement-filter-panel">
-        <div className="table-toolbar finance-statement-filters">
-          <label>From<input type="date" aria-label="Statement period start" value={startDate} onChange={(event) => setStartDate(event.target.value)} /></label>
-          <label>To<input type="date" aria-label="Statement period end" value={endDate} onChange={(event) => setEndDate(event.target.value)} /></label>
-        </div>
-        {periodError && <p className="form-message form-message-error" role="alert">{periodError}</p>}
+      <p className="finance-statement-period">
+        Showing {formatStatementDate(startDate)} – {formatStatementDate(endDate)}
+      </p>
+      <section className="metrics-grid finance-three-metric-grid finance-statement-metrics">
+        <StatCard
+          icon={ArrowRight}
+          tone="green"
+          tag="Recorded"
+          label="Income"
+          value={formatKenyanCurrency(totalIncome)}
+          caption={`${periodEntries.filter((entry) => entry.type === "Income").length} entries in selected period`}
+          href="#financial-statement-categories"
+        />
+        <StatCard
+          icon={Clock3}
+          tone="orange"
+          tag="Recorded"
+          label="Expenses"
+          value={formatKenyanCurrency(totalExpenses)}
+          caption={`${periodEntries.filter((entry) => entry.type === "Expense").length} entries in selected period`}
+          href="#financial-statement-categories"
+        />
+        <StatCard
+          icon={ShieldCheck}
+          tone="purple"
+          tag="Net"
+          label="Net cashflow"
+          value={formatKenyanCurrency(totalIncome - totalExpenses)}
+          caption="Recorded income less recorded expenses"
+          href="#financial-statement-categories"
+        />
       </section>
-      <section className="metrics-grid finance-statement-metrics">
-        <StatCard icon={ArrowRight} tone="green" tag="Recorded" label="Income" value={formatKenyanCurrency(totalIncome)} caption={`${periodEntries.filter((entry) => entry.type === "Income").length} entries in selected period`} href="#financial-statement-categories" />
-        <StatCard icon={Clock3} tone="orange" tag="Recorded" label="Expenses" value={formatKenyanCurrency(totalExpenses)} caption={`${periodEntries.filter((entry) => entry.type === "Expense").length} entries in selected period`} href="#financial-statement-categories" />
-        <StatCard icon={ShieldCheck} tone="purple" tag="Net" label="Net cashflow" value={formatKenyanCurrency(totalIncome - totalExpenses)} caption="Recorded income less recorded expenses" href="#financial-statement-categories" />
-      </section>
-      <section className="panel full-table-panel" id="financial-statement-categories">
+      <section
+        className="panel full-table-panel"
+        id="financial-statement-categories"
+      >
         <div className="panel-heading">
-          <div><h2>Cashflow by category</h2><p>{startDate} to {endDate} · KES</p></div>
+          <div>
+            <h2>Cashflow by category</h2>
+            <p>
+              {startDate} to {endDate} · KES
+            </p>
+          </div>
         </div>
-        <DataTable ariaLabel="Recorded cashflow statement by category" tableClassName="shipment-table module-record-table">
-          <thead><tr><th>Category</th><th>Income</th><th>Expenses</th><th>Net</th></tr></thead>
+        <DataTable
+          ariaLabel="Recorded cashflow statement by category"
+          tableClassName="shipment-table module-record-table"
+        >
+          <thead>
+            <tr>
+              <th>Category</th>
+              <th>Income</th>
+              <th>Expenses</th>
+              <th>Net</th>
+            </tr>
+          </thead>
           <tbody>
             {totalsByCategory.map(([category, totals]) => (
               <tr key={category}>
-                <td><strong>{category}</strong></td>
+                <td>
+                  <strong>{category}</strong>
+                </td>
                 <td>{formatKenyanCurrency(totals.income)}</td>
                 <td>{formatKenyanCurrency(totals.expenses)}</td>
-                <td className="strong-cell">{formatKenyanCurrency(totals.income - totals.expenses)}</td>
+                <td className="strong-cell">
+                  {formatKenyanCurrency(totals.income - totals.expenses)}
+                </td>
               </tr>
             ))}
-            {!totalsByCategory.length && !periodError && (
-              <tr><td className="empty-row" colSpan={4}><TableEmptyState
-                icon={FileText}
-                title="No activity in this period"
-                description="Recorded income and expense entries in the selected station and date range will appear here."
-              /></td></tr>
+            {!totalsByCategory.length && (
+              <tr>
+                <td className="empty-row" colSpan={4}>
+                  <TableEmptyState
+                    icon={FileText}
+                    title="No activity in this period"
+                    description="Recorded income and expense entries in the selected station and date range will appear here."
+                  />
+                </td>
+              </tr>
             )}
           </tbody>
         </DataTable>
       </section>
-      <p className="cashflow-disclaimer">This operational cashflow summary excludes invoices not yet paid, supplier accruals, depreciation, tax adjustments and unposted journals. It is not a complete or audited financial statement.</p>
+      <p className="cashflow-disclaimer">
+        This operational cashflow summary excludes invoices not yet paid,
+        supplier accruals, depreciation, tax adjustments and unposted journals.
+        It is not a complete or audited financial statement.
+      </p>
+      {dateFilterOpen && (
+        <ModalShell
+          title="Filter statements"
+          titleId="financial-statement-filter-title"
+          className="finance-date-filter-modal"
+          onClose={() => setDateFilterOpen(false)}
+          footer={
+            <div className="finance-date-filter-footer">
+              <button
+                className="button button-outline"
+                type="button"
+                onClick={() => setDateFilterOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                className="button button-primary"
+                type="button"
+                disabled={!validDraftRange}
+                onClick={() => {
+                  setStartDate(draftStartDate);
+                  setEndDate(draftEndDate);
+                  setDateFilterOpen(false);
+                }}
+              >
+                Apply range
+              </button>
+            </div>
+          }
+        >
+          <div className="finance-date-filter-content">
+            <div
+              className="finance-date-range-picker-container"
+              role="group"
+              aria-label="Select statement date range"
+            >
+              <Suspense fallback={<p role="status">Loading date selector...</p>}>
+                <FinancialDateRangePicker
+                  className="finance-date-range-picker"
+                  ranges={[
+                    {
+                      startDate: parseLocalDate(draftStartDate),
+                      endDate: parseLocalDate(draftEndDate || draftStartDate),
+                      key: "selection",
+                    },
+                  ]}
+                  onChange={handleDateRangeChange}
+                  staticRanges={financialStatementStaticRanges}
+                  inputRanges={[]}
+                  months={calendarMonths}
+                  direction="horizontal"
+                  weekStartsOn={1}
+                  rangeColors={["#2f61c7"]}
+                  dateDisplayFormat="MMM d, yyyy"
+                  showDateDisplay
+                  fixedHeight
+                />
+              </Suspense>
+            </div>
+          </div>
+        </ModalShell>
+      )}
     </>
   );
 }
@@ -3545,18 +4897,20 @@ function ReconciliationReadiness({
   const accountTitle = isMpesa ? "M-Pesa Accounts" : "Bank Accounts";
   const accountKey = moduleByTitle.get(accountTitle)?.key;
   const paymentKey = moduleByTitle.get("Payments")?.key;
-  const accounts = records.filter((record) =>
-    record.moduleKey === accountKey
-    && record.status.toLowerCase() === "active"
-    && financeStationMatches(recordStationName(record), stationFilter),
+  const accounts = records.filter(
+    (record) =>
+      record.moduleKey === accountKey &&
+      record.status.toLowerCase() === "active" &&
+      financeStationMatches(recordStationName(record), stationFilter),
   );
-  const pendingPayments = records.filter((record) => (
-    record.moduleKey === paymentKey
-    && record.status.toLowerCase() === "recorded — unverified"
-    && (isMpesa
-      ? record.fields.paymentMethod?.toLowerCase() === "m-pesa"
-      : record.fields.paymentMethod?.toLowerCase() === "bank transfer")
-  ));
+  const pendingPayments = records.filter(
+    (record) =>
+      record.moduleKey === paymentKey &&
+      record.status.toLowerCase() === "recorded — unverified" &&
+      (isMpesa
+        ? record.fields.paymentMethod?.toLowerCase() === "m-pesa"
+        : record.fields.paymentMethod?.toLowerCase() === "bank transfer"),
+  );
 
   return (
     <>
@@ -3564,47 +4918,114 @@ function ReconciliationReadiness({
         <div>
           <p className="eyebrow">Finance & Accounting / {module.title}</p>
           <h1>{module.title}</h1>
-          <p className="page-intro">Review account setup and unverified payments before statement reconciliation.</p>
+          <p className="page-intro">
+            Review account setup and unverified payments before statement
+            reconciliation.
+          </p>
         </div>
         <div className="toolbar-actions">
-          <FinanceStationFilter stations={stations} value={stationFilter} onChange={onStationChange} />
-          <button className="button button-outline" onClick={() => window.print()}><FileText size={15} /> Print</button>
+          <FinanceStationFilter
+            stations={stations}
+            value={stationFilter}
+            onChange={onStationChange}
+          />
+          <ExportMenu filename={module.key} />
         </div>
       </div>
-      <section className="metrics-grid">
-        <StatCard icon={Building2} tone="blue" tag="Setup" label={`Active ${isMpesa ? "M-Pesa" : "bank"} accounts`} value={accounts.length} unit="accounts" caption="Configured account references" href="#reconciliation-readiness" />
-        <StatCard icon={Clock3} tone="orange" tag="Review" label="Unverified payments" value={pendingPayments.length} unit="payments" caption="Awaiting provider or statement verification" href="#reconciliation-readiness" />
-        <StatCard icon={ShieldCheck} tone="purple" tag="Process" label="Statement import" value="Not available" caption="No statement-import or match workflow is configured" href="#reconciliation-readiness" />
+      <section className="metrics-grid finance-three-metric-grid">
+        <StatCard
+          icon={Building2}
+          tone="blue"
+          tag="Setup"
+          label={`Active ${isMpesa ? "M-Pesa" : "bank"} accounts`}
+          value={accounts.length}
+          unit="accounts"
+          caption="Configured account references"
+          href="#reconciliation-readiness"
+        />
+        <StatCard
+          icon={Clock3}
+          tone="orange"
+          tag="Review"
+          label="Unverified payments"
+          value={pendingPayments.length}
+          unit="payments"
+          caption="Awaiting provider or statement verification"
+          href="#reconciliation-readiness"
+        />
+        <StatCard
+          icon={ShieldCheck}
+          tone="purple"
+          tag="Process"
+          label="Statement import"
+          value="Not available"
+          caption="No statement-import or match workflow is configured"
+          href="#reconciliation-readiness"
+        />
       </section>
       <section className="panel full-table-panel" id="reconciliation-readiness">
         <div className="panel-heading">
           <div>
             <h2>Reconciliation prerequisites</h2>
-            <p>Active account references are not live bank connections. This workspace has no statement import, matching, or reconciliation posting action.</p>
+            <p>
+              Active account references are not live bank connections. This
+              workspace has no statement import, matching, or reconciliation
+              posting action.
+            </p>
           </div>
         </div>
-        <DataTable ariaLabel={`${module.title} account references`} tableClassName="shipment-table module-record-table">
-          <thead><tr><th>Account</th><th>Reference</th><th>Station</th><th>Status</th></tr></thead>
+        <DataTable
+          ariaLabel={`${module.title} account references`}
+          tableClassName="shipment-table module-record-table"
+        >
+          <thead>
+            <tr>
+              <th>Account</th>
+              <th>Reference</th>
+              <th>Station</th>
+              <th>Status</th>
+            </tr>
+          </thead>
           <tbody>
             {accounts.map((account) => (
               <tr key={account.id}>
-                <td><strong>{account.name}</strong>{!isMpesa && <span className="cell-caption">{account.fields.bankName || ""}</span>}</td>
-                <td>{isMpesa ? account.reference : `•••• ${account.reference.slice(-4)}`}</td>
+                <td>
+                  <strong>{account.name}</strong>
+                  {!isMpesa && (
+                    <span className="cell-caption">
+                      {account.fields.bankName || ""}
+                    </span>
+                  )}
+                </td>
+                <td>
+                  {isMpesa
+                    ? account.reference
+                    : `•••• ${account.reference.slice(-4)}`}
+                </td>
                 <td>{recordStationName(account) || "Network-wide"}</td>
-                <td><StatusTag status={account.status} /></td>
+                <td>
+                  <StatusTag status={account.status} />
+                </td>
               </tr>
             ))}
             {!accounts.length && (
-              <tr><td className="empty-row" colSpan={4}><TableEmptyState
-                icon={Building2}
-                title={`No active ${isMpesa ? "M-Pesa" : "bank"} account references`}
-                description={`Add an account reference in Finance → ${accountTitle} before configuring reconciliation.`}
-              /></td></tr>
+              <tr>
+                <td className="empty-row" colSpan={4}>
+                  <TableEmptyState
+                    icon={Building2}
+                    title={`No active ${isMpesa ? "M-Pesa" : "bank"} account references`}
+                    description={`Add an account reference in Finance → ${accountTitle} before configuring reconciliation.`}
+                  />
+                </td>
+              </tr>
             )}
           </tbody>
         </DataTable>
       </section>
-      <p className="cashflow-disclaimer">Unverified payments are shown for follow-up only; they are not reconciled or treated as provider-confirmed settlements.</p>
+      <p className="cashflow-disclaimer">
+        Unverified payments are shown for follow-up only; they are not
+        reconciled or treated as provider-confirmed settlements.
+      </p>
     </>
   );
 }
@@ -3641,7 +5062,8 @@ function statementAmount(record: ModuleRecord) {
 function statementPhone(value: string | undefined) {
   const digits = (value ?? "").replace(/\D/g, "");
   if (digits.length === 9) return `254${digits}`;
-  if (digits.length === 10 && digits.startsWith("0")) return `254${digits.slice(1)}`;
+  if (digits.length === 10 && digits.startsWith("0"))
+    return `254${digits.slice(1)}`;
   return digits;
 }
 
@@ -3652,24 +5074,54 @@ function statementInvoiceMatchesCustomer(
   if (invoice.fields.customerId) {
     return invoice.fields.customerId === customer.id;
   }
-  const invoiceEmail = (invoice.fields.customerEmail || invoice.fields.senderEmail || "")
+  const invoiceEmail = (
+    invoice.fields.customerEmail ||
+    invoice.fields.senderEmail ||
+    ""
+  )
     .trim()
     .toLowerCase();
   const customerEmail = (customer.fields.email || "").trim().toLowerCase();
-  const invoicePhone = statementPhone(invoice.fields.customerPhone || invoice.fields.senderPhone);
+  const invoicePhone = statementPhone(
+    invoice.fields.customerPhone || invoice.fields.senderPhone,
+  );
   const customerPhone = statementPhone(customer.fields.phone);
   return Boolean(
-    (invoiceEmail && customerEmail && invoiceEmail === customerEmail)
-    || (invoicePhone && customerPhone && invoicePhone === customerPhone),
+    (invoiceEmail && customerEmail && invoiceEmail === customerEmail) ||
+    (invoicePhone && customerPhone && invoicePhone === customerPhone),
   );
 }
 
 function csvCell(value: string | number) {
   const text = String(value);
-  const safeText = typeof value === "string" && /^[\s]*[=+\-@]/.test(text)
-    ? `'${text}`
-    : text;
+  const safeText =
+    typeof value === "string" && /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
   return `"${safeText.replaceAll('"', '""')}"`;
+}
+
+function exportRecordDetails(record: ModuleRecord) {
+  const rows = [
+    ["Field", "Value"],
+    ["Name", record.name],
+    ["Reference", record.reference],
+    ["Status", record.status],
+    ["Owner", record.owner],
+    ["Location", record.location],
+    ["Amount", record.amount],
+    ["Notes", record.notes],
+    ...Object.entries(record.fields),
+  ];
+  const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
+  const href = URL.createObjectURL(
+    new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }),
+  );
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = `${record.reference || record.name || "record"}-details.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
 
 function CustomerStatementsWorkspace({
@@ -3709,7 +5161,9 @@ function CustomerStatementsWorkspace({
   }));
   const invoiceModuleKey = moduleByTitle.get("Invoices")?.key;
   const paymentModuleKey = moduleByTitle.get("Payments")?.key;
-  const invoices = records.filter((record) => record.moduleKey === invoiceModuleKey);
+  const invoices = records.filter(
+    (record) => record.moduleKey === invoiceModuleKey,
+  );
 
   function generateStatement(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -3737,28 +5191,31 @@ function CustomerStatementsWorkspace({
     );
     if (!account) return null;
 
-    const accountInvoices = invoices.filter((invoice) => (
-      statementInvoiceMatchesCustomer(invoice, account)
-      && !["draft", "cancelled", "void"].includes(invoice.status.toLowerCase())
-    ));
-    const invoiceLines = accountInvoices
-      .map((invoice) => ({
-        id: invoice.id,
-        date: statementDate(invoice.fields.issueDate || invoice.updatedAt),
-        reference: invoice.reference || invoice.id,
-        description: invoice.name,
-        debit: statementAmount(invoice),
-        credit: 0,
-      }));
-    const accountInvoiceIds = new Set(accountInvoices.map((invoice) => invoice.id));
+    const accountInvoices = invoices.filter(
+      (invoice) =>
+        statementInvoiceMatchesCustomer(invoice, account) &&
+        !["draft", "cancelled", "void"].includes(invoice.status.toLowerCase()),
+    );
+    const invoiceLines = accountInvoices.map((invoice) => ({
+      id: invoice.id,
+      date: statementDate(invoice.fields.issueDate || invoice.updatedAt),
+      reference: invoice.reference || invoice.id,
+      description: invoice.name,
+      debit: statementAmount(invoice),
+      credit: 0,
+    }));
+    const accountInvoiceIds = new Set(
+      accountInvoices.map((invoice) => invoice.id),
+    );
     const paymentLines = records
-      .filter((record) => (
-        record.moduleKey === paymentModuleKey
-        && record.status.toLowerCase() === "verified"
-        && (record.fields.invoiceId
-          ? accountInvoiceIds.has(record.fields.invoiceId)
-          : record.fields.customerId === account.id)
-      ))
+      .filter(
+        (record) =>
+          record.moduleKey === paymentModuleKey &&
+          record.status.toLowerCase() === "verified" &&
+          (record.fields.invoiceId
+            ? accountInvoiceIds.has(record.fields.invoiceId)
+            : record.fields.customerId === account.id),
+      )
       .map((payment) => ({
         id: payment.id,
         date: statementDate(payment.fields.paymentDate || payment.updatedAt),
@@ -3769,21 +5226,29 @@ function CustomerStatementsWorkspace({
       }));
     const allLines: CustomerStatementLine[] = [...invoiceLines, ...paymentLines]
       .filter((line) => line.debit > 0 || line.credit > 0)
-      .sort((left, right) =>
-        left.date.localeCompare(right.date)
-        || right.debit - left.debit
-        || left.reference.localeCompare(right.reference),
+      .sort(
+        (left, right) =>
+          left.date.localeCompare(right.date) ||
+          right.debit - left.debit ||
+          left.reference.localeCompare(right.reference),
       );
     const undatedCount = allLines.filter((line) => !line.date).length;
     const datedLines = allLines.filter((line) => Boolean(line.date));
     const openingBalance = datedLines
       .filter((line) => line.date < appliedPeriod.start)
       .reduce((balance, line) => balance + line.debit - line.credit, 0);
-    const periodLines = datedLines.filter((line) =>
-      line.date >= appliedPeriod.start && line.date <= appliedPeriod.end,
+    const periodLines = datedLines.filter(
+      (line) =>
+        line.date >= appliedPeriod.start && line.date <= appliedPeriod.end,
     );
-    const totalInvoiced = periodLines.reduce((total, line) => total + line.debit, 0);
-    const totalPaid = periodLines.reduce((total, line) => total + line.credit, 0);
+    const totalInvoiced = periodLines.reduce(
+      (total, line) => total + line.debit,
+      0,
+    );
+    const totalPaid = periodLines.reduce(
+      (total, line) => total + line.credit,
+      0,
+    );
     let runningBalance = openingBalance;
     const transactions = periodLines.map((line) => {
       runningBalance += line.debit - line.credit;
@@ -3810,7 +5275,14 @@ function CustomerStatementsWorkspace({
       ["Account reference", statement.account.reference || ""],
       ["Period", `${statement.start} to ${statement.end}`],
       ["Opening balance (KES)", statement.openingBalance],
-      ["Date", "Reference", "Description", "Debit (KES)", "Credit (KES)", "Balance (KES)"],
+      [
+        "Date",
+        "Reference",
+        "Description",
+        "Debit (KES)",
+        "Credit (KES)",
+        "Balance (KES)",
+      ],
       ...statement.transactions.map((transaction) => [
         transaction.date,
         transaction.reference,
@@ -3819,7 +5291,14 @@ function CustomerStatementsWorkspace({
         transaction.credit,
         transaction.balance,
       ]),
-      ["", "", "Period totals", statement.totalInvoiced, statement.totalPaid, statement.closingBalance],
+      [
+        "",
+        "",
+        "Period totals",
+        statement.totalInvoiced,
+        statement.totalPaid,
+        statement.closingBalance,
+      ],
     ];
     const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
     const href = URL.createObjectURL(
@@ -3834,22 +5313,24 @@ function CustomerStatementsWorkspace({
     window.setTimeout(() => URL.revokeObjectURL(href), 1000);
   }
 
-  const printReady = Boolean(statement);
-
   return (
     <>
       <div className="welcome-row page-title-row module-title-row">
         <div>
-          <p className="eyebrow">{module.groupTitle} / {module.title}</p>
+          <p className="eyebrow">
+            {module.groupTitle} / {module.title}
+          </p>
           <h1>{module.title}</h1>
           <p className="page-intro">
-            Generate an account statement from issued invoices and verified customer payments.
+            Generate an account statement from issued invoices and verified
+            customer payments.
           </p>
         </div>
-        {printReady && (
-          <button className="button button-outline" onClick={() => window.print()}>
-            <FileText size={15} /> Print
-          </button>
+        {statement && (
+          <ExportMenu
+            filename={`${statement.account.reference || "customer"}-statement-${statement.end}`}
+            onExportCSV={exportStatement}
+          />
         )}
       </div>
 
@@ -3860,13 +5341,18 @@ function CustomerStatementsWorkspace({
             <p>Select a customer and statement period.</p>
           </div>
         </div>
-        <form className="customer-statement-filters" onSubmit={generateStatement}>
+        <form
+          className="customer-statement-filters"
+          onSubmit={generateStatement}
+        >
           <SearchableSelect
             className="customer-statement-customer"
             name="customer-statement-customer"
             label="Customer account"
             options={customerOptions}
-            placeholder={customers.length ? "Select a customer" : "No customer accounts"}
+            placeholder={
+              customers.length ? "Select a customer" : "No customer accounts"
+            }
             value={customerId}
             disabled={!customers.length}
             onChange={(value) => {
@@ -3903,21 +5389,17 @@ function CustomerStatementsWorkspace({
             <button className="button button-primary" type="submit">
               <FileText size={15} /> Generate statement
             </button>
-            {statement && (
-              <button
-                className="button button-outline"
-                type="button"
-                onClick={exportStatement}
-              >
-                <Download size={15} /> Export CSV
-              </button>
-            )}
           </div>
         </form>
-        {filterError && <p className="form-message form-message-error" role="alert">{filterError}</p>}
+        {filterError && (
+          <p className="form-message form-message-error" role="alert">
+            {filterError}
+          </p>
+        )}
         {!customers.length && (
           <p className="customer-statement-hint">
-            Add an individual or corporate customer account before generating a statement.
+            Add an individual or corporate customer account before generating a
+            statement.
           </p>
         )}
       </section>
@@ -3932,28 +5414,77 @@ function CustomerStatementsWorkspace({
             </div>
             <div>
               <span>Statement period</span>
-              <strong>{statement.start} — {statement.end}</strong>
+              <strong>
+                {statement.start} — {statement.end}
+              </strong>
             </div>
           </section>
           <section className="metrics-grid customer-statement-metrics">
-            <StatCard icon={Clock3} tone="blue" tag="Opening" label="Opening balance" value={formatKenyanCurrency(statement.openingBalance)} unit="" caption="Balance before this period" href="#customer-statement-transactions" />
-            <StatCard icon={FileText} tone="purple" tag="Invoices" label="Invoiced this period" value={formatKenyanCurrency(statement.totalInvoiced)} unit="" caption="Issued invoices" href="#customer-statement-transactions" />
-            <StatCard icon={ShieldCheck} tone="green" tag="Payments" label="Paid this period" value={formatKenyanCurrency(statement.totalPaid)} unit="" caption="Verified payments" href="#customer-statement-transactions" />
-            <StatCard icon={Package} tone="orange" tag="Closing" label="Closing balance" value={formatKenyanCurrency(statement.closingBalance)} unit="" caption="Balance at period end" href="#customer-statement-transactions" />
+            <StatCard
+              icon={Clock3}
+              tone="blue"
+              tag="Opening"
+              label="Opening balance"
+              value={formatKenyanCurrency(statement.openingBalance)}
+              unit=""
+              caption="Balance before this period"
+              href="#customer-statement-transactions"
+            />
+            <StatCard
+              icon={FileText}
+              tone="purple"
+              tag="Invoices"
+              label="Invoiced this period"
+              value={formatKenyanCurrency(statement.totalInvoiced)}
+              unit=""
+              caption="Issued invoices"
+              href="#customer-statement-transactions"
+            />
+            <StatCard
+              icon={ShieldCheck}
+              tone="green"
+              tag="Payments"
+              label="Paid this period"
+              value={formatKenyanCurrency(statement.totalPaid)}
+              unit=""
+              caption="Verified payments"
+              href="#customer-statement-transactions"
+            />
+            <StatCard
+              icon={Package}
+              tone="orange"
+              tag="Closing"
+              label="Closing balance"
+              value={formatKenyanCurrency(statement.closingBalance)}
+              unit=""
+              caption="Balance at period end"
+              href="#customer-statement-transactions"
+            />
           </section>
-          <section className="panel full-table-panel customer-statement-panel" id="customer-statement-transactions">
+          <section
+            className="panel full-table-panel customer-statement-panel"
+            id="customer-statement-transactions"
+          >
             <div className="panel-heading">
               <div>
                 <h2>Statement transactions</h2>
-                <p>Invoices and verified payments for the selected account and period.</p>
+                <p>
+                  Invoices and verified payments for the selected account and
+                  period.
+                </p>
               </div>
             </div>
             {statement.undatedCount > 0 && (
               <p className="customer-statement-hint" role="status">
-                {statement.undatedCount} transaction{statement.undatedCount === 1 ? "" : "s"} without a valid date were excluded.
+                {statement.undatedCount} transaction
+                {statement.undatedCount === 1 ? "" : "s"} without a valid date
+                were excluded.
               </p>
             )}
-            <DataTable ariaLabel="Customer statement transactions" tableClassName="shipment-table module-record-table">
+            <DataTable
+              ariaLabel="Customer statement transactions"
+              tableClassName="shipment-table module-record-table"
+            >
               <thead>
                 <tr>
                   <th>Date</th>
@@ -3967,12 +5498,28 @@ function CustomerStatementsWorkspace({
               <tbody>
                 {statement.transactions.map((transaction) => (
                   <tr key={transaction.id}>
-                    <td>{new Intl.DateTimeFormat("en-KE", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(`${transaction.date}T00:00:00`))}</td>
+                    <td>
+                      {new Intl.DateTimeFormat("en-KE", {
+                        day: "2-digit",
+                        month: "short",
+                        year: "numeric",
+                      }).format(new Date(`${transaction.date}T00:00:00`))}
+                    </td>
                     <td>{transaction.reference}</td>
                     <td>{transaction.description}</td>
-                    <td className="strong-cell">{transaction.debit ? formatKenyanCurrency(transaction.debit) : "—"}</td>
-                    <td className="strong-cell">{transaction.credit ? formatKenyanCurrency(transaction.credit) : "—"}</td>
-                    <td className="strong-cell">{formatKenyanCurrency(transaction.balance)}</td>
+                    <td className="strong-cell">
+                      {transaction.debit
+                        ? formatKenyanCurrency(transaction.debit)
+                        : "—"}
+                    </td>
+                    <td className="strong-cell">
+                      {transaction.credit
+                        ? formatKenyanCurrency(transaction.credit)
+                        : "—"}
+                    </td>
+                    <td className="strong-cell">
+                      {formatKenyanCurrency(transaction.balance)}
+                    </td>
                   </tr>
                 ))}
                 {statement.transactions.length === 0 && (
@@ -3998,10 +5545,16 @@ function CustomerStatementsWorkspace({
         <section className="panel customer-statement-empty">
           <TableEmptyState
             icon={FileText}
-            title={customerId ? "Generate your statement" : "Choose an account to begin"}
-            description={customerId
-              ? "Generate the statement to apply the selected account and date range."
-              : "Select a customer and period, then generate a statement to review balances and transaction history."}
+            title={
+              customerId
+                ? "Generate your statement"
+                : "Choose an account to begin"
+            }
+            description={
+              customerId
+                ? "Generate the statement to apply the selected account and date range."
+                : "Select a customer and period, then generate a statement to review balances and transaction history."
+            }
           />
         </section>
       )}
@@ -4022,7 +5575,7 @@ function readOnlyModuleHelp(module: ModuleEntry) {
   return "This page is generated from operational activity and is not a manual record-entry screen.";
 }
 
-function descriptionFor(module: ModuleEntry) {
+export function descriptionFor(module: ModuleEntry) {
   const moduleDescriptions: Record<string, string> = {
     "HR Dashboard":
       "Review headcount, active departments and open workforce requests across the organization.",
@@ -4050,14 +5603,11 @@ function descriptionFor(module: ModuleEntry) {
       "Review paid shipment revenue by station, waybill and payment source.",
     "General Ledger":
       "Review accounting activity recorded in journal drafts and finance workflows.",
-    Income:
-      "Review income entries recorded in the finance workspace.",
+    Income: "Review income entries recorded in the finance workspace.",
     Expenses:
       "Review operating expense entries recorded in the finance workspace.",
-    "Accounts Receivable":
-      "Review customer invoices and outstanding balances.",
-    "Accounts Payable":
-      "Review supplier invoices and payment status.",
+    "Accounts Receivable": "Review customer invoices and outstanding balances.",
+    "Accounts Payable": "Review supplier invoices and payment status.",
     "Bank Reconciliation":
       "Reconciliation requires bank statement imports and a configured bank connection.",
     "M-Pesa Reconciliation":
@@ -4072,16 +5622,13 @@ function descriptionFor(module: ModuleEntry) {
       "Review supplier and purchasing activity recorded in the procurement workspace.",
     "Inventory Overview":
       "Review product records, warehouse locations and recorded stock movements.",
-    "Station Stock":
-      "Review stock records by product and warehouse.",
+    "Station Stock": "Review stock records by product and warehouse.",
     "Reorder Management":
       "Review products that have reached their configured reorder level.",
     "Payroll Overview":
       "Review payroll setup and processing records for the organization.",
-    "Payroll Approvals":
-      "Review payroll batches awaiting authorization.",
-    Payslips:
-      "View payslip records generated from processed payroll periods.",
+    "Payroll Approvals": "Review payroll batches awaiting authorization.",
+    Payslips: "View payslip records generated from processed payroll periods.",
     "Payroll History":
       "Review completed payroll periods and their processing status.",
     "Payroll Reports":
@@ -4092,10 +5639,8 @@ function descriptionFor(module: ModuleEntry) {
       "Review recent activity recorded in workspace workflows.",
     "Operational Reports":
       "Review shipment and station activity from the operational workspace.",
-    "Shipment Reports":
-      "Review shipment volumes, routes and status changes.",
-    "Delivery Reports":
-      "Review delivery assignments and recipient handovers.",
+    "Shipment Reports": "Review shipment volumes, routes and status changes.",
+    "Delivery Reports": "Review delivery assignments and recipient handovers.",
     "Station Reports":
       "Review parcel and staff activity across pickup stations.",
     "Customer Reports":
@@ -4108,15 +5653,14 @@ function descriptionFor(module: ModuleEntry) {
       "Review quotations, invoices and recorded customer payments.",
     "Inventory Reports":
       "Review products, warehouses and recorded stock movements.",
-    "HR Reports":
-      "Review employee profiles and workforce workflow records.",
+    "HR Reports": "Review employee profiles and workforce workflow records.",
     "Audit Reports":
       "Audit events are recorded by protected workspace operations and are not entered manually.",
     "Custom Report Builder":
       "Use the report exports on each workspace page to download its current filtered records.",
     "Integration Overview":
       "Review integration readiness. Provider secrets and callbacks are managed outside workspace records.",
-    "Users":
+    Users:
       "Manage user invitations and station assignments in Workspace Settings → Team & access.",
     "Teams & Departments":
       "Manage employee departments in People → Departments and workspace access in Workspace Settings.",
@@ -4298,15 +5842,16 @@ function RecordForm({
   const phoneNumber = parsedExistingPhone?.nationalNumber ?? existingPhone;
   const currentDepartment = String(record?.fields.department ?? "").trim();
   const departmentOptions = departments
-    .filter((department) =>
-      department.status.toLowerCase() === "active"
-      || department.name === currentDepartment,
+    .filter(
+      (department) =>
+        department.status.toLowerCase() === "active" ||
+        department.name === currentDepartment,
     )
     .map((department) => ({
-    value: department.name,
-    label: department.name,
-    disabled: false,
-  }));
+      value: department.name,
+      label: department.name,
+      disabled: false,
+    }));
   if (
     currentDepartment &&
     !departmentOptions.some((option) => option.value === currentDepartment)
@@ -4340,8 +5885,14 @@ function RecordForm({
   const statuses = Array.from(
     new Set([...getModuleStatuses(module), ...(record ? [record.status] : [])]),
   );
-  const relatedModulesByField: Partial<Record<ModuleFormField["type"], string[]>> = {
-    "customer-select": ["All Customers", "Individual Customers", "Corporate Accounts"],
+  const relatedModulesByField: Partial<
+    Record<ModuleFormField["type"], string[]>
+  > = {
+    "customer-select": [
+      "All Customers",
+      "Individual Customers",
+      "Corporate Accounts",
+    ],
     "supplier-select": ["Suppliers"],
     "vehicle-select": ["Vehicles"],
     "product-select": ["Products & Items"],
@@ -4373,37 +5924,41 @@ function RecordForm({
     "asset-select",
   ]);
   function relationshipOptions(field: ModuleFormField, value: string) {
-    let options: Array<{ value: string; label: string; disabled?: boolean }> = [];
+    let options: Array<{ value: string; label: string; disabled?: boolean }> =
+      [];
     if (field.type === "employee-select") {
       options = driverEmployees.map((employee) => ({
         value: employee.id,
         label: `${employee.name} · ${employee.fields.phone}`,
       }));
-      const currentDriver = relatedRecords.find((employee) =>
-        employee.id === value
-        && moduleByKey.get(employee.moduleKey)?.title === "Employees"
-        && employee.fields.department?.trim().toLowerCase() === "driver",
+      const currentDriver = relatedRecords.find(
+        (employee) =>
+          employee.id === value &&
+          moduleByKey.get(employee.moduleKey)?.title === "Employees" &&
+          employee.fields.department?.trim().toLowerCase() === "driver",
       );
       if (currentDriver && !options.some((option) => option.value === value)) {
         options.push({ value, label: `${currentDriver.name} · current` });
       }
     } else if (field.type === "staff-select") {
       options = employees
-        .filter((employee) =>
-          employee.status.toLowerCase() !== "inactive"
-          || employee.id === value,
+        .filter(
+          (employee) =>
+            employee.status.toLowerCase() !== "inactive" ||
+            employee.id === value,
         )
         .map((employee) => ({
-        value: employee.id,
-        label: employee.name,
-      }));
+          value: employee.id,
+          label: employee.name,
+        }));
     } else if (field.type === "department-select") {
       const useIds = field.key.endsWith("Id");
       options = departments
-        .filter((department) =>
-          department.status.toLowerCase() === "active"
-          || department.name === value
-          || department.id === value,
+        .filter(
+          (department) =>
+            department.status.toLowerCase() === "active" ||
+            department.name === value ||
+            department.id === value,
         )
         .map((department) => ({
           value: useIds ? department.id : department.name,
@@ -4411,18 +5966,21 @@ function RecordForm({
         }));
     } else if (field.type === "station-select") {
       options = stations
-        .filter((station) => station.status !== "Closed" || station.name === value)
+        .filter(
+          (station) => station.status !== "Closed" || station.name === value,
+        )
         .map((station) => ({
-        value: station.name,
-        label: `${station.name}${station.location ? ` · ${station.location}` : ""}${station.status === "Open" ? "" : ` · ${station.status}`}`,
-      }));
+          value: station.name,
+          label: `${station.name}${station.location ? ` · ${station.location}` : ""}${station.status === "Open" ? "" : ` · ${station.status}`}`,
+        }));
     } else if (field.type === "position-select") {
       const useIds = field.key.endsWith("Id");
       options = positions
-        .filter((position) =>
-          position.status.toLowerCase() === "active"
-          || position.name === value
-          || position.id === value,
+        .filter(
+          (position) =>
+            position.status.toLowerCase() === "active" ||
+            position.name === value ||
+            position.id === value,
         )
         .map((position) => ({
           value: useIds ? position.id : position.name,
@@ -4434,32 +5992,49 @@ function RecordForm({
         label: `${shipment.id} · ${shipment.from} → ${shipment.to}`,
       }));
     } else {
-      const sourceTitles = field.type === "invoice-select" && module.title === "Supplier Payments"
-        ? ["Supplier Invoices"]
-        : relatedModulesByField[field.type] ?? [];
-      const unavailableStatuses = ["inactive", "closed", "retired", "discontinued", "disposed", "lost", "archived"];
+      const sourceTitles =
+        field.type === "invoice-select" && module.title === "Supplier Payments"
+          ? ["Supplier Invoices"]
+          : (relatedModulesByField[field.type] ?? []);
+      const unavailableStatuses = [
+        "inactive",
+        "closed",
+        "retired",
+        "discontinued",
+        "disposed",
+        "lost",
+        "archived",
+      ];
       options = relatedRecords
-        .filter((item) =>
-          sourceTitles.includes(moduleByKey.get(item.moduleKey)?.title ?? "")
-          && (!unavailableStatuses.includes(item.status.toLowerCase()) || item.id === value)
-          && (module.title !== "Vehicle Assignments"
-            || field.type !== "vehicle-select"
-            || item.status.toLowerCase() === "active"
-            || item.id === value)
-          && (field.type !== "account-select" || item.id !== record?.id),
+        .filter(
+          (item) =>
+            sourceTitles.includes(
+              moduleByKey.get(item.moduleKey)?.title ?? "",
+            ) &&
+            (!unavailableStatuses.includes(item.status.toLowerCase()) ||
+              item.id === value) &&
+            (module.title !== "Vehicle Assignments" ||
+              field.type !== "vehicle-select" ||
+              item.status.toLowerCase() === "active" ||
+              item.id === value) &&
+            (field.type !== "account-select" || item.id !== record?.id),
         )
         .map((item) => ({
           value: item.id,
-          label: item.reference ? `${item.name} · ${item.reference}` : item.name,
+          label: item.reference
+            ? `${item.name} · ${item.reference}`
+            : item.name,
         }));
     }
     return options;
   }
 
-  const missingRequiredOptions = fields.filter((field) =>
-    field.required
-    && relationshipTypes.has(field.type)
-    && relationshipOptions(field, String(record?.fields[field.key] ?? "")).length === 0,
+  const missingRequiredOptions = fields.filter(
+    (field) =>
+      field.required &&
+      relationshipTypes.has(field.type) &&
+      relationshipOptions(field, String(record?.fields[field.key] ?? ""))
+        .length === 0,
   );
 
   return (
@@ -4527,8 +6102,12 @@ function RecordForm({
               />
               <strong>
                 {isVehicleAssignment
-                  ? record ? "Updating vehicle assignment" : "Assigning vehicle"
-                  : record ? "Saving employee details" : "Adding employee"}
+                  ? record
+                    ? "Updating vehicle assignment"
+                    : "Assigning vehicle"
+                  : record
+                    ? "Saving employee details"
+                    : "Adding employee"}
               </strong>
               <span>
                 {isVehicleAssignment
@@ -4548,24 +6127,27 @@ function RecordForm({
         <div className={isEmployee ? "employee-form-scroll" : undefined}>
           <div className="form-grid module-form-grid">
             {fields.map((field) => {
-              const value = field.key === "status"
-                ? record?.status
-                : record?.fields[field.key] ??
-                (field.key === "name"
-                  ? record?.name
-                  : field.key === "reference"
-                    ? record?.reference
-                    : field.key === "owner"
-                      ? record?.owner
-                      : field.key === "location"
-                        ? (record ? record.location : defaultStationName)
-                        : field.key === "status"
-                          ? record?.status
-                          : field.key === "notes"
-                            ? record?.notes
-                            : field.key === "amount"
-                              ? record?.amount
-                              : "");
+              const value =
+                field.key === "status"
+                  ? record?.status
+                  : (record?.fields[field.key] ??
+                    (field.key === "name"
+                      ? record?.name
+                      : field.key === "reference"
+                        ? record?.reference
+                        : field.key === "owner"
+                          ? record?.owner
+                          : field.key === "location"
+                            ? record
+                              ? record.location
+                              : defaultStationName
+                            : field.key === "status"
+                              ? record?.status
+                              : field.key === "notes"
+                                ? record?.notes
+                                : field.key === "amount"
+                                  ? record?.amount
+                                  : ""));
               if (isEmployee && field.key === "department") {
                 return (
                   <div className="employee-department-field" key={field.key}>
@@ -4662,8 +6244,11 @@ function RecordForm({
               }
               if (relationshipTypes.has(field.type)) {
                 const options = relationshipOptions(field, String(value ?? ""));
-                const emptyDependencyPlaceholders: Partial<Record<ModuleFormField["type"], string>> = {
-                  "employee-select": "Add an active employee in the Driver department first",
+                const emptyDependencyPlaceholders: Partial<
+                  Record<ModuleFormField["type"], string>
+                > = {
+                  "employee-select":
+                    "Add an active employee in the Driver department first",
                   "staff-select": "Add an employee first",
                   "department-select": "Add a department first",
                   "station-select": "Add an open station first",
@@ -4681,7 +6266,9 @@ function RecordForm({
                   "category-select": "Add a category first",
                   "asset-select": "Register an asset first",
                 };
-                const placeholders: Partial<Record<ModuleFormField["type"], string>> = {
+                const placeholders: Partial<
+                  Record<ModuleFormField["type"], string>
+                > = {
                   "employee-select": "Select a driver",
                   "staff-select": "Select an employee",
                   "department-select": "Select a department",
@@ -4709,8 +6296,10 @@ function RecordForm({
                     options={options}
                     placeholder={
                       options.length
-                        ? placeholders[field.type] ?? `Select ${field.label.toLowerCase()}`
-                        : emptyDependencyPlaceholders[field.type] ?? `Add ${field.label.toLowerCase()} first`
+                        ? (placeholders[field.type] ??
+                          `Select ${field.label.toLowerCase()}`)
+                        : (emptyDependencyPlaceholders[field.type] ??
+                          `Add ${field.label.toLowerCase()} first`)
                     }
                     required={field.required}
                   />
@@ -4723,9 +6312,10 @@ function RecordForm({
                 email: "name@nenocourier.co.ke",
                 notes: "Add relevant employee notes",
               };
-              const placeholder = field.placeholder
-                ?? employeePlaceholder[field.key]
-                ?? (field.type === "number"
+              const placeholder =
+                field.placeholder ??
+                employeePlaceholder[field.key] ??
+                (field.type === "number"
                   ? "0"
                   : ["text", "email", "tel"].includes(field.type)
                     ? `Enter ${field.label.toLowerCase()}`
@@ -4761,7 +6351,11 @@ function RecordForm({
           </div>
           {missingRequiredOptions.length > 0 && (
             <p className="form-message form-message-error" role="status">
-              Add the required linked records before saving: {Array.from(new Set(missingRequiredOptions.map((field) => field.label))).join(", ")}.
+              Add the required linked records before saving:{" "}
+              {Array.from(
+                new Set(missingRequiredOptions.map((field) => field.label)),
+              ).join(", ")}
+              .
             </p>
           )}
           {error && (
@@ -4807,32 +6401,38 @@ function RecordDetail({
   const isCustomerInvoice = module.title === "Invoices";
   const paidAmount = isCustomerInvoice
     ? relatedRecords
-        .filter((relatedRecord) =>
-          moduleByKey.get(relatedRecord.moduleKey)?.title === "Payments"
-          && relatedRecord.fields.invoiceId === record.id
-          && relatedRecord.status === "Verified",
+        .filter(
+          (relatedRecord) =>
+            moduleByKey.get(relatedRecord.moduleKey)?.title === "Payments" &&
+            relatedRecord.fields.invoiceId === record.id &&
+            relatedRecord.status === "Verified",
         )
         .reduce((total, payment) => total + payment.amount, 0)
     : 0;
   const outstandingBalance = Math.max(0, record.amount - paidAmount);
-  const linkedInvoice = module.title === "Quotations"
-    ? relatedRecords.find((relatedRecord) =>
-        moduleByKey.get(relatedRecord.moduleKey)?.title === "Invoices"
-        && relatedRecord.fields.quotationId === record.id,
-      )
-    : undefined;
+  const linkedInvoice =
+    module.title === "Quotations"
+      ? relatedRecords.find(
+          (relatedRecord) =>
+            moduleByKey.get(relatedRecord.moduleKey)?.title === "Invoices" &&
+            relatedRecord.fields.quotationId === record.id,
+        )
+      : undefined;
   const fieldDisplayValue = (key: string, value: string) => {
     if (key === "employeeId") {
       return employees.find((employee) => employee.id === value)?.name ?? value;
     }
     if (key.endsWith("Id") || key === "owner" || key === "location") {
-      return relatedRecords.find((relatedRecord) => relatedRecord.id === value)?.name ?? value;
+      return (
+        relatedRecords.find((relatedRecord) => relatedRecord.id === value)
+          ?.name ?? value
+      );
     }
     return value;
   };
   const displayLocation =
-    relatedRecords.find((relatedRecord) => relatedRecord.id === record.location)?.name
-    ?? record.location;
+    relatedRecords.find((relatedRecord) => relatedRecord.id === record.location)
+      ?.name ?? record.location;
   const [updateError, setUpdateError] = useState("");
   const [conversionError, setConversionError] = useState("");
   const [convertingQuotation, setConvertingQuotation] = useState(false);
@@ -4865,7 +6465,9 @@ function RecordDetail({
       await onCreateInvoiceFromQuotation(record.id);
     } catch (error) {
       setConversionError(
-        error instanceof Error ? error.message : "Could not create an invoice from this quotation.",
+        error instanceof Error
+          ? error.message
+          : "Could not create an invoice from this quotation.",
       );
     } finally {
       setConvertingQuotation(false);
@@ -4941,7 +6543,11 @@ function RecordDetail({
                 <MoreHorizontal size={17} /> <span>Actions</span>
               </button>
               {actionsOpen && (
-                <div className="employee-actions-menu" role="menu" aria-label="Employee actions">
+                <div
+                  className="employee-actions-menu"
+                  role="menu"
+                  aria-label="Employee actions"
+                >
                   <button
                     type="button"
                     role="menuitem"
@@ -4977,7 +6583,9 @@ function RecordDetail({
                         void inviteDriver();
                       }}
                     >
-                      {invitingDriver ? "Sending invitation…" : "Invite as platform driver"}
+                      {invitingDriver
+                        ? "Sending invitation…"
+                        : "Invite as platform driver"}
                     </button>
                   )}
                   <button
@@ -4990,16 +6598,6 @@ function RecordDetail({
                     }}
                   >
                     Delete employee
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setActionsOpen(false);
-                      window.print();
-                    }}
-                  >
-                    Print profile
                   </button>
                 </div>
               )}
@@ -5110,25 +6708,25 @@ function RecordDetail({
                 : "Invite as platform driver"}
             </button>
           )}
-          {canWrite && module.title === "Quotations" && record.status === "Accepted" && (
-            <button
-              className="button button-primary"
-              disabled={convertingQuotation || Boolean(linkedInvoice)}
-              onClick={() => void createInvoiceFromQuotation()}
-            >
-              {convertingQuotation
-                ? "Creating invoice..."
-                : linkedInvoice
-                  ? `Invoice ${linkedInvoice.reference || "created"}`
-                  : "Create invoice"}
-            </button>
-          )}
-          <button
-            className="button button-outline"
-            onClick={() => window.print()}
-          >
-            <FileText size={14} /> Print
-          </button>
+          {canWrite &&
+            module.title === "Quotations" &&
+            record.status === "Accepted" && (
+              <button
+                className="button button-primary"
+                disabled={convertingQuotation || Boolean(linkedInvoice)}
+                onClick={() => void createInvoiceFromQuotation()}
+              >
+                {convertingQuotation
+                  ? "Creating invoice..."
+                  : linkedInvoice
+                    ? `Invoice ${linkedInvoice.reference || "created"}`
+                    : "Create invoice"}
+              </button>
+            )}
+          <ExportMenu
+            filename={`${record.reference || record.name}-details`}
+            onExportCSV={() => exportRecordDetails(record)}
+          />
         </div>
       }
     >

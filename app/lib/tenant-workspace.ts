@@ -247,10 +247,18 @@ export async function loadTenantWorkspace(
       )
       : Promise.resolve({ rows: [] }),
     database.query(
-      `SELECT id, notification_type, title, detail, read_at, created_at
-       FROM workspace_notifications
-       WHERE recipient_user_id IS NULL OR recipient_user_id = $1
-       ORDER BY created_at DESC
+      `SELECT
+         notification.id,
+         notification.notification_type,
+         notification.title,
+         notification.detail,
+         notification.read_at,
+         notification.created_at,
+         shipment.waybill_no
+       FROM workspace_notifications notification
+       LEFT JOIN shipments shipment ON shipment.id = notification.shipment_id
+       WHERE notification.recipient_user_id IS NULL OR notification.recipient_user_id = $1
+       ORDER BY notification.created_at DESC
        LIMIT 100`,
       [user.id],
     ),
@@ -446,6 +454,7 @@ export async function loadTenantWorkspace(
     time: dateTime(row.created_at),
     unread: row.read_at === null,
     kind: row.notification_type,
+    waybill: row.waybill_no ?? undefined,
   }));
 
   const moduleRecords: ModuleRecord[] = recordsResult.rows.map((row) => ({

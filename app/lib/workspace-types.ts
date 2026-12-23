@@ -5,4 +5,5 @@ export type Notice = {
   time: string;
   unread: boolean;
   kind: "arrival" | "delay" | "delivery" | "general";
+  waybill?: string;
 };

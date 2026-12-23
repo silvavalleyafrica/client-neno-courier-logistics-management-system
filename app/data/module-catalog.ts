@@ -107,7 +107,7 @@ export const moduleGroups: ModuleGroup[] = [
   },
   {
     key: "finance-accounting",
-    title: "Finance & Accounting",
+    title: "Finance & Accounts",
     items: [
       "Financial Overview",
       "Revenue Reports",
@@ -207,7 +207,7 @@ export const moduleGroups: ModuleGroup[] = [
   },
   {
     key: "documents-workflows",
-    title: "Documents & Workflows",
+    title: "Docs & Workflows",
     items: [
       "Document Repository",
       "Internal Memos",
@@ -240,7 +240,7 @@ export const moduleGroups: ModuleGroup[] = [
   },
   {
     key: "integrations",
-    title: "Integrations & Communications",
+    title: "Integrations",
     items: [
       "Integration Overview",
       "SellaExpress Integration",
@@ -256,7 +256,7 @@ export const moduleGroups: ModuleGroup[] = [
   },
   {
     key: "administration",
-    title: "Administration & Security",
+    title: "Administration",
     items: [
       "Users",
       "Teams & Departments",

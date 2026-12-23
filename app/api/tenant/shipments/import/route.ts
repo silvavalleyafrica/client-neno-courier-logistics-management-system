@@ -29,6 +29,10 @@ export async function POST(request: Request) {
       }
       return parseShipmentInput(shipment as Record<string, unknown>);
     });
+    if (context.stationAssignment
+      && inputs.some((input) => input.originStation !== context.stationAssignment?.name)) {
+      throw new TenantApiError("Station-assigned accounts can only import shipments originating at their assigned station.", 403);
+    }
     const created = await withTenantTransaction(context.database, async (client) => {
       const results = [];
       for (const input of inputs) {

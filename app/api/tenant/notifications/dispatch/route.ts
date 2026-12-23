@@ -10,6 +10,9 @@ export async function POST(request: Request) {
   }
   const context = await requireTenantApiContext(request, "workspace:read");
   if (context instanceof Response) return context;
+  if (context.stationAssignment) {
+    return apiJson({ error: "Station-scoped accounts cannot dispatch organization-wide email queues." }, 403);
+  }
   if (!["tenant_owner", "admin", "manager", "operations"].includes(context.user.tenantRole)
     && context.user.systemRole !== "super_admin") {
     return apiJson({ error: "Workspace operations access is required to dispatch notification email." }, 403);

@@ -4,6 +4,8 @@ import type { PoolClient } from "pg";
 type ShipmentNoticeDetails = {
   id: string;
   waybill_no: string;
+  origin_station_id: string;
+  destination_station_id: string;
   recipient_name: string;
   recipient_phone: string | null;
   recipient_email: string | null;
@@ -23,6 +25,8 @@ export async function enqueueShipmentNotice(
        s.recipient_name,
        s.recipient_phone,
        s.recipient_email,
+        s.origin_station_id,
+        s.destination_station_id,
        destination.name AS destination_station,
        manifest.driver_phone
      FROM shipments s
@@ -33,13 +37,13 @@ export async function enqueueShipmentNotice(
     [shipmentId],
   );
   const shipment = result.rows[0];
-  if (!shipment) return;
+  if (!shipment) return null;
 
   const stationArrival = status === "Arrived at destination station";
   const readyForPickup = ["At pickup station", "Awaiting collection"].includes(status);
   const delay = ["Delayed", "Damaged", "Lost", "On hold"].includes(status);
   const delivery = status === "Delivered";
-  if (!stationArrival && !readyForPickup && !delay && !delivery) return;
+  if (!stationArrival && !readyForPickup && !delay && !delivery) return null;
 
   const notificationType = stationArrival || readyForPickup ? "arrival" : delay ? "delay" : "delivery";
   const title = stationArrival
@@ -120,4 +124,11 @@ export async function enqueueShipmentNotice(
       );
     }
   }
+    return {
+      stationIds: Array.from(new Set([shipment.origin_station_id, shipment.destination_station_id])),
+      notificationType,
+      title,
+      detail,
+      waybill: shipment.waybill_no,
+    } as const;
 }

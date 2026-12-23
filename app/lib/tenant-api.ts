@@ -136,7 +136,14 @@ export async function requireTenantApiContext(
   let stationAssignment: TenantStationAssignment | null = null;
   let stationAssignmentError: string | null = null;
 
-  if (user.tenantRole === "station_agent") {
+  if (user.stationId) {
+    const assignedStation = await database.query<TenantStationAssignment>(
+      `SELECT id, name FROM stations WHERE id = $1 AND status <> 'closed'`,
+      [user.stationId],
+    );
+    if (assignedStation.rows[0]) stationAssignment = assignedStation.rows[0];
+    else stationAssignmentError = "This account's assigned station is unavailable. Ask an administrator to correct the assignment.";
+  } else if (user.tenantRole === "station_agent" && user.stationScope !== "headquarters") {
     const assignments = await database.query<TenantStationAssignment>(
       `SELECT station.id, station.name
        FROM station_staff staff
@@ -150,13 +157,19 @@ export async function requireTenantApiContext(
     } else if (assignments.rows.length > 1) {
       stationAssignmentError = "This account is assigned to more than one station. Ask an administrator to correct the assignment.";
     }
-
-    if (permission !== "workspace:read" && !stationAssignment) {
-      return apiJson({
-        error: stationAssignmentError
-          ?? "This account must be assigned to a station before it can perform operational actions.",
-      }, 403);
-    }
+  }
+  if (user.stationScope === "station" && !user.stationId) {
+    stationAssignmentError = "This account is configured for station scope but has no station assigned. Ask an administrator to correct the assignment.";
+    return apiJson({ error: stationAssignmentError }, 403);
+  }
+  if (user.stationId && !stationAssignment) {
+    return apiJson({ error: stationAssignmentError ?? "Your assigned station is unavailable." }, 403);
+  }
+  if (user.tenantRole === "station_agent" && user.stationScope !== "headquarters" && !stationAssignment) {
+    return apiJson({
+      error: stationAssignmentError
+        ?? "This station-scoped account must be assigned to one station before workspace access is available.",
+    }, 403);
   }
 
   return { user, database, stationAssignment, stationAssignmentError };

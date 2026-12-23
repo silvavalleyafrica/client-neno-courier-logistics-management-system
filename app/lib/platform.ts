@@ -135,7 +135,7 @@ export async function listPlatformAuditEvents(limit = 100): Promise<PlatformAudi
 }
 
 export async function getPlatformBillingOverview() {
-  const [plans, subscriptions] = await Promise.all([
+  const [plans, subscriptions, invoices, seats] = await Promise.all([
     getMasterDatabase().query<{
       id: string;
       plan_key: string;
@@ -143,8 +143,9 @@ export async function getPlatformBillingOverview() {
       monthly_price_kes: string;
       limits: Record<string, unknown>;
       is_active: boolean;
+      seat_monthly_rate_kes: string;
     }>(
-      `SELECT id, plan_key, name, monthly_price_kes, limits, is_active
+      `SELECT id, plan_key, name, monthly_price_kes, seat_monthly_rate_kes, limits, is_active
        FROM platform_plans
        ORDER BY is_active DESC, monthly_price_kes, name`,
     ),
@@ -157,6 +158,8 @@ export async function getPlatformBillingOverview() {
       current_period_end: Date | null;
       plan_name: string | null;
       monthly_price_kes: string | null;
+      active_seats: number;
+      invited_seats: number;
     }>(
       `SELECT
          t.id AS tenant_id,
@@ -166,14 +169,62 @@ export async function getPlatformBillingOverview() {
          s.started_at,
          s.current_period_end,
          p.name AS plan_name,
-         p.monthly_price_kes
+         p.monthly_price_kes,
+         COALESCE(seats.active_seats, 0)::INT AS active_seats,
+         COALESCE(seats.invited_seats, 0)::INT AS invited_seats
        FROM tenants t
        LEFT JOIN tenant_subscriptions s ON s.tenant_id = t.id
        LEFT JOIN platform_plans p ON p.id = s.plan_id
+       LEFT JOIN LATERAL (
+         SELECT COUNT(*) FILTER (WHERE status = 'active') AS active_seats,
+                COUNT(*) FILTER (WHERE status = 'invited') AS invited_seats
+         FROM tenant_seats WHERE tenant_id = t.id
+       ) seats ON TRUE
        ORDER BY t.name`,
     ),
+    getMasterDatabase().query<{
+      id: string;
+      tenant_id: string;
+      tenant_name: string;
+      invoice_key: string;
+      description: string;
+      quantity: number;
+      unit_amount_kes: string;
+      total_amount_kes: string;
+      period_start: Date;
+      period_end: Date;
+      due_at: Date;
+      status: string;
+      created_at: Date;
+      paid_amount_kes: string;
+      payment_references: string | null;
+    }>(
+      `SELECT invoice.id, invoice.tenant_id, tenant.name AS tenant_name, invoice.invoice_key,
+              invoice.description, invoice.quantity, invoice.unit_amount_kes,
+              invoice.total_amount_kes, invoice.period_start, invoice.period_end,
+              invoice.due_at, invoice.status, invoice.created_at,
+              COALESCE(SUM(payment.amount_kes), 0)::TEXT AS paid_amount_kes,
+              STRING_AGG(payment.reference, ', ' ORDER BY payment.recorded_at) AS payment_references
+       FROM platform_invoices invoice
+       JOIN tenants tenant ON tenant.id = invoice.tenant_id
+       LEFT JOIN platform_invoice_payments payment ON payment.invoice_id = invoice.id
+       GROUP BY invoice.id, tenant.name
+       ORDER BY invoice.due_at DESC, invoice.created_at DESC
+       LIMIT 500`,
+    ),
+    getMasterDatabase().query<{
+      tenant_id: string;
+      seat_count: number;
+      active_count: number;
+      invited_count: number;
+    }>(
+      `SELECT tenant_id, COUNT(*)::INT AS seat_count,
+              COUNT(*) FILTER (WHERE status = 'active')::INT AS active_count,
+              COUNT(*) FILTER (WHERE status = 'invited')::INT AS invited_count
+       FROM tenant_seats GROUP BY tenant_id`,
+    ),
   ]);
-  return { plans: plans.rows, subscriptions: subscriptions.rows };
+  return { plans: plans.rows, subscriptions: subscriptions.rows, invoices: invoices.rows, seats: seats.rows };
 }
 
 export async function listPlatformUsers() {

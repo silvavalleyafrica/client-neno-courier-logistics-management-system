@@ -13,6 +13,9 @@ import {
 export async function POST(request: Request) {
   const context = await requireTenantApiContext(request, "stations:write");
   if (context instanceof Response) return context;
+  if (context.stationAssignment) {
+    return apiJson({ error: "Station-assigned accounts cannot create organization-wide stations." }, 403);
+  }
 
   const body = await readJsonBody(request);
   if (body.error) return body.error;

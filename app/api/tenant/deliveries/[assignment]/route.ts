@@ -10,6 +10,7 @@ import {
 } from "@/app/lib/tenant-api";
 import { enqueueShipmentNotice } from "@/app/lib/tenant-notifications";
 import { processTenantEmailNotifications } from "@/app/lib/notification-delivery";
+import { publishTenantNotification } from "@/app/lib/realtime";
 
 const deliveryStatuses = [
   "Assigned",
@@ -55,6 +56,7 @@ export async function PATCH(
 
   try {
     const updated = await withTenantTransaction(apiContext.database, async (client) => {
+      let notification: Awaited<ReturnType<typeof enqueueShipmentNotice>> = null;
       const result = await client.query<{
         id: string;
         shipment_id: string;
@@ -62,6 +64,8 @@ export async function PATCH(
         assignment_status: string;
         rider_name: string;
         route: string;
+        origin_station_id: string;
+        destination_station_id: string;
       }>(
         `SELECT
            d.id,
@@ -69,7 +73,7 @@ export async function PATCH(
            s.waybill_no,
            d.status AS assignment_status,
            COALESCE(d.rider_name, r.full_name, 'Rider') AS rider_name,
-           d.route
+           d.route, s.origin_station_id, s.destination_station_id
          FROM delivery_assignments d
          JOIN shipments s ON s.id = d.shipment_id
          LEFT JOIN riders r ON r.id = d.rider_id
@@ -79,6 +83,10 @@ export async function PATCH(
       );
       const current = result.rows[0];
       if (!current) throw new TenantApiError("Delivery assignment was not found.", 404);
+      if (apiContext.stationAssignment
+        && current.destination_station_id !== apiContext.stationAssignment.id) {
+        throw new TenantApiError("Station-assigned accounts can only update deliveries for their destination station.", 403);
+      }
       if (!["Assigned", "Out for delivery", "Delivery attempted"].includes(current.assignment_status)) {
         throw new TenantApiError("This delivery assignment is already complete.", 409);
       }
@@ -124,16 +132,23 @@ export async function PATCH(
             apiContext.user.fullName,
           ],
         );
-        await enqueueShipmentNotice(client, current.shipment_id, shipmentStatus);
+        notification = await enqueueShipmentNotice(client, current.shipment_id, shipmentStatus);
       }
-      return { id: current.id, status };
+      return { id: current.id, status, notification };
     });
+    const { notification, ...response } = updated;
+    if (notification) {
+      const { stationIds, ...event } = notification;
+      for (const stationId of stationIds) {
+        publishTenantNotification({ tenantId: apiContext.user.tenantId, stationId, ...event });
+      }
+    }
     try {
       const emailNotifications = await processTenantEmailNotifications(apiContext.database);
-      return apiJson({ ...updated, emailNotifications });
+      return apiJson({ ...response, emailNotifications });
     } catch (error) {
       console.error("Cargo360 delivery notification dispatch failed after the delivery update committed:", error);
-      return apiJson({ ...updated, emailNotifications: { sent: 0, queued: true, reason: "dispatch_error" } });
+      return apiJson({ ...response, emailNotifications: { sent: 0, queued: true, reason: "dispatch_error" } });
     }
   } catch (error) {
     return handleApiError(error);

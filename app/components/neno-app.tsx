@@ -56,6 +56,7 @@ import { getCountries, parsePhoneNumberFromString } from "libphonenumber-js";
 import { AuthActionForm } from "./auth-forms";
 import type { AuthenticatedUser } from "../lib/auth";
 import ModuleWorkspace, { descriptionFor } from "./module-workspace";
+import ConnectedDevicesView from "./connected-devices-view";
 import ModalShell from "./modal-shell";
 import OperationalWorkspace from "./operational-workspace";
 import {
@@ -449,9 +450,60 @@ export default function NenoApp({
   initialGroupKey?: string;
 }) {
   const router = useRouter();
-  const workspaceCacheKey = `${user.tenantPublicId}:${user.id}:${user.systemRole}:${user.tenantRole}`;
+  useEffect(() => {
+    let active = true;
+    let socket: WebSocket | null = null;
+    let retryTimer = 0;
+    let retryDelay = 1000;
+    const connect = () => {
+      if (!active) return;
+      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      socket = new WebSocket(`${protocol}//${window.location.host}/api/tenant/presence/socket`);
+      socket.addEventListener("open", () => {
+        retryDelay = 1000;
+        socket?.send(JSON.stringify({
+          type: "metadata",
+          clientKind: "web",
+          deviceName: navigator.userAgent.slice(0, 80),
+          appVersion: "web",
+        }));
+      });
+      socket.addEventListener("message", (messageEvent) => {
+        if (typeof messageEvent.data !== "string" || messageEvent.data.length > 4096) return;
+        try {
+          const event: unknown = JSON.parse(messageEvent.data);
+          if (!event || typeof event !== "object" || Array.isArray(event)) return;
+          const type = (event as { type?: unknown }).type;
+          if (type === "notification.created" || type === "payment.updated") {
+            window.dispatchEvent(new CustomEvent("tenant-realtime", { detail: event }));
+          }
+        } catch {
+          // Ignore malformed server messages and keep the authenticated connection alive.
+        }
+      });
+      socket.addEventListener("close", () => {
+        if (!active) return;
+        retryTimer = window.setTimeout(connect, retryDelay);
+        retryDelay = Math.min(retryDelay * 2, 30_000);
+      });
+    };
+    connect();
+    const heartbeat = window.setInterval(() => {
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: "heartbeat" }));
+      }
+    }, 30_000);
+    return () => {
+      active = false;
+      window.clearTimeout(retryTimer);
+      window.clearInterval(heartbeat);
+      socket?.close();
+    };
+  }, [user.id, user.tenantId]);
+  const workspaceCacheKey = `${user.tenantPublicId}:${user.id}:${user.systemRole}:${user.tenantRole}:${user.stationScope ?? "legacy"}:${user.stationId ?? "hq"}`;
   const canCacheWorkspace =
-    user.tenantRole !== "station_agent" && user.tenantRole !== "driver";
+    user.tenantRole !== "station_agent" && user.tenantRole !== "driver"
+    && user.stationScope !== "station" && !user.stationId;
   const [initialWorkspaceData] = useState(() =>
     canCacheWorkspace ? readWorkspaceCache(workspaceCacheKey) : null,
   );
@@ -643,6 +695,27 @@ export default function NenoApp({
     }
     return data;
   }, [canCacheWorkspace, hydrateWorkspace, workspaceCacheKey]);
+
+  useEffect(() => {
+    function handleRealtime(event: Event) {
+      const payload = (event as CustomEvent<unknown>).detail;
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) return;
+      const message = payload as Record<string, unknown>;
+      if (message.type === "notification.created"
+        && typeof message.title === "string" && typeof message.detail === "string") {
+        void refreshWorkspace().catch(() => undefined);
+        setToast(`New notification: ${message.title}`);
+      } else if (message.type === "payment.updated"
+        && typeof message.reference === "string"
+        && typeof message.status === "string"
+        && typeof message.amountKes === "number") {
+        void refreshWorkspace().catch(() => undefined);
+        setToast(`Payment ${message.reference}: KES ${message.amountKes.toLocaleString("en-KE")} · ${message.status}`);
+      }
+    }
+    window.addEventListener("tenant-realtime", handleRealtime);
+    return () => window.removeEventListener("tenant-realtime", handleRealtime);
+  }, [refreshWorkspace]);
 
   useEffect(() => {
     if (!openShipmentActions) return;
@@ -1911,7 +1984,7 @@ export default function NenoApp({
     method: "POST" | "PATCH",
   ) {
     try {
-      await tenantApi(
+      const saved = await tenantApi<{ platformAccessStatus?: string }>(
         method === "POST"
           ? "/api/tenant/modules"
           : `/api/tenant/modules/${encodeURIComponent(record.id)}`,
@@ -1921,7 +1994,16 @@ export default function NenoApp({
         },
       );
       await refreshWorkspace();
-      setToast(method === "POST" ? "Record created." : "Record updated.");
+      const accessMessage = saved.platformAccessStatus === "invited"
+        ? " Platform invitation sent by email."
+        : saved.platformAccessStatus === "pending"
+          ? " Invitation remains pending."
+          : saved.platformAccessStatus === "updated"
+            ? " Workspace access updated."
+            : saved.platformAccessStatus === "disabled"
+              ? " Workspace access disabled."
+              : "";
+      setToast(`${method === "POST" ? "Record created." : "Record updated."}${accessMessage}`);
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Could not save this record.";
@@ -4494,6 +4576,7 @@ export default function NenoApp({
                     value as ShipmentStatus,
                   )
                 }
+
                 options={[
                   shipment.status,
                   ...shipmentStatusTransitions[shipment.status],
@@ -4633,6 +4716,10 @@ export default function NenoApp({
       );
     }
 
+    if (entry.title === "Connected Devices") {
+      return <ConnectedDevicesView />;
+    }
+
     return (
       <ModuleWorkspace
         key={entry.key}
@@ -4693,6 +4780,10 @@ export default function NenoApp({
       (isSuperAdmin ||
         (defaultRolePermissions[activeRole] ?? []).includes(group.key)),
   );
+  const canViewDevicePresence = isSuperAdmin
+    || (["tenant_owner", "admin"].includes(user.tenantRole) && user.stationScope !== "station")
+    || (["tenant_owner", "admin", "manager", "station_agent"].includes(user.tenantRole)
+      && (user.stationScope === "station" || user.tenantRole === "station_agent"));
   const workspaceCrumb = {
     label: "Home",
     onClick: () => navigate("Command Centre", "workspace"),
@@ -4849,7 +4940,9 @@ export default function NenoApp({
                 </button>
                 {isExpanded && (
                   <div className="nav-group-items">
-                    {group.items.map((item) => {
+                    {group.items
+                      .filter((item) => item !== "Connected Devices" || canViewDevicePresence)
+                      .map((item) => {
                       const navModule = modules.find(
                         (module) =>
                           module.title === item &&

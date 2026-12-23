@@ -11,6 +11,7 @@ import {
 } from "@/app/lib/tenant-api";
 import { enqueueShipmentNotice } from "@/app/lib/tenant-notifications";
 import { processTenantEmailNotifications } from "@/app/lib/notification-delivery";
+import { publishTenantNotification } from "@/app/lib/realtime";
 
 type StationShipmentAction = "receive" | "collect";
 
@@ -55,6 +56,7 @@ export async function POST(request: Request) {
   try {
     const items = parseItems(body.value.items, action);
     const updated = await withTenantTransaction(context.database, async (client) => {
+      const notificationEvents: Awaited<ReturnType<typeof enqueueShipmentNotice>>[] = [];
       const shipments = await client.query<{
         id: string;
         waybill_no: string;
@@ -90,7 +92,7 @@ export async function POST(request: Request) {
           409,
         );
       }
-      if (context.user.tenantRole === "station_agent"
+      if (context.stationAssignment
         && shipments.rows.some((shipment) => shipment.destination_station_id !== context.stationAssignment?.id)) {
         throw new TenantApiError("Station users can only receive and hand over parcels at their assigned destination station.", 403);
       }
@@ -115,7 +117,7 @@ export async function POST(request: Request) {
                 context.user.fullName,
               ],
             );
-            await enqueueShipmentNotice(client, shipment.id, "Arrived at destination station");
+            notificationEvents.push(await enqueueShipmentNotice(client, shipment.id, "Arrived at destination station"));
           }
           await client.query(
             `UPDATE shipments
@@ -136,7 +138,7 @@ export async function POST(request: Request) {
               context.user.fullName,
             ],
           );
-          await enqueueShipmentNotice(client, shipment.id, "At pickup station");
+          notificationEvents.push(await enqueueShipmentNotice(client, shipment.id, "At pickup station"));
         } else {
           await client.query(
             `UPDATE shipments
@@ -157,7 +159,7 @@ export async function POST(request: Request) {
               context.user.fullName,
             ],
           );
-          await enqueueShipmentNotice(client, shipment.id, "Delivered");
+          notificationEvents.push(await enqueueShipmentNotice(client, shipment.id, "Delivered"));
         }
       }
 
@@ -185,15 +187,23 @@ export async function POST(request: Request) {
           [items.map((item) => item.waybill), context.user.fullName],
         );
       }
-      return { updated: shipments.rows.length };
+      return { updated: shipments.rows.length, notificationEvents };
     });
+    const { notificationEvents, ...response } = updated;
+    for (const notification of notificationEvents) {
+      if (!notification) continue;
+      const { stationIds, ...event } = notification;
+      for (const stationId of stationIds) {
+        publishTenantNotification({ tenantId: context.user.tenantId, stationId, ...event });
+      }
+    }
 
     try {
       const emailNotifications = await processTenantEmailNotifications(context.database);
-      return apiJson({ ...updated, emailNotifications });
+      return apiJson({ ...response, emailNotifications });
     } catch (error) {
       console.error("Cargo360 station shipment notifications could not be dispatched:", error);
-      return apiJson({ ...updated, emailNotifications: { sent: 0, queued: true, reason: "dispatch_error" } });
+      return apiJson({ ...response, emailNotifications: { sent: 0, queued: true, reason: "dispatch_error" } });
     }
   } catch (error) {
     return handleApiError(error);

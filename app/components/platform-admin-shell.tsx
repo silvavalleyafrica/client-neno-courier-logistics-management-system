@@ -5,6 +5,7 @@ import {
   Building2,
   ClipboardList,
   CreditCard,
+  MonitorSmartphone,
   LayoutDashboard,
   LifeBuoy,
   LogOut,
@@ -28,6 +29,7 @@ const navigationGroups = [
     label: "MANAGEMENT",
     items: [
       { href: "/platform-admin/billing", label: "Plans & subscriptions", icon: CreditCard },
+      { href: "/platform-admin/devices", label: "Connected devices", icon: MonitorSmartphone },
       { href: "/platform-admin/users", label: "Platform users", icon: Users },
       { href: "/platform-admin/settings", label: "Platform settings", icon: Settings2 },
     ],

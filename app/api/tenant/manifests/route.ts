@@ -122,7 +122,7 @@ export async function POST(request: Request) {
       if (originIds.size !== 1) {
         throw new TenantApiError("A manifest can only contain shipments on one configured route.", 409);
       }
-      if (context.user.tenantRole === "station_agent"
+      if (context.stationAssignment
         && selected.rows.some((row) => row.origin_station_id !== context.stationAssignment?.id)) {
         throw new TenantApiError("Station users can only dispatch shipments from their assigned station.", 403);
       }

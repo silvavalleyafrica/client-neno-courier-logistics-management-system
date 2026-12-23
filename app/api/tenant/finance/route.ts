@@ -59,6 +59,10 @@ export async function POST(request: Request) {
         if (!station.rows[0]) throw new TenantApiError("Choose an open configured station.");
         stationId = station.rows[0].id;
       }
+      if (context.stationAssignment
+        && (stationId !== context.stationAssignment.id || stationName !== context.stationAssignment.name)) {
+        throw new TenantApiError("Station-assigned accounts can only record finance for their assigned station.", 403);
+      }
 
       const id = randomUUID();
       await client.query(

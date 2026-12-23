@@ -12,6 +12,27 @@ export function employeeContactFields(fields: Record<string, string>) {
   return { email, phone, jobTitle };
 }
 
+export async function resolveEmployeeStationId(
+  database: Pool | PoolClient,
+  location: string,
+) {
+  const value = location.trim();
+  if (!value) {
+    throw new TenantApiError("Choose a work station or Headquarters / HQ.");
+  }
+  if (["hq", "headquarters", "headquarters / hq", "network-wide"].includes(value.toLowerCase())) {
+    return null;
+  }
+  const station = await database.query<{ id: string }>(
+    "SELECT id FROM stations WHERE LOWER(name) = LOWER($1) AND status <> 'closed'",
+    [value],
+  );
+  if (!station.rows[0]) {
+    throw new TenantApiError("Choose an open work station or Headquarters / HQ.");
+  }
+  return station.rows[0].id;
+}
+
 export async function assertUniqueEmployeeEmail(
   database: Pool | PoolClient,
   email: string,

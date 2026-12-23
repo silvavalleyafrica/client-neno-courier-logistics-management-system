@@ -1,9 +1,15 @@
 import "dotenv/config";
 import express from "express";
+import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { WebSocket, WebSocketServer } from "ws";
+import { getMasterDatabase, getTenantDatabase } from "../app/lib/database";
+import { getCurrentUser } from "../app/lib/auth";
 import { withRequestContext } from "../app/lib/request-context";
+import { configureTenantRealtimePublisher } from "../app/lib/realtime";
 
 type RouteHandler = (
   request: Request,
@@ -76,8 +82,295 @@ async function loadApiRoutes() {
 
 async function main() {
   const app = express();
+  const server = createServer(app);
   const port = Number(process.env.API_PORT ?? 3002);
   const routes = await loadApiRoutes();
+  const presenceSockets = new WebSocketServer({ noServer: true, maxPayload: 2048 });
+  const connectionsByUser = new Map<string, number>();
+  const presenceAuthRequests = new WeakMap<WebSocket, Request>();
+  const presenceAuthChecks = new WeakMap<WebSocket, number>();
+
+  server.on("upgrade", (request, socket, head) => {
+    let requestUrl: URL;
+    try {
+      requestUrl = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
+    } catch {
+      socket.destroy();
+      return;
+    }
+    if (requestUrl.pathname !== "/api/tenant/presence/socket") {
+      socket.destroy();
+      return;
+    }
+    void (async () => {
+      const host = request.headers.host;
+      if (!host) throw new Error("invalid_host");
+      const forwardedProtocol = request.headers["x-forwarded-proto"]?.toString().split(",")[0].trim();
+      const transportEncrypted = Boolean((request.socket as typeof request.socket & { encrypted?: boolean }).encrypted);
+      const protocol = forwardedProtocol === "https" || transportEncrypted ? "https" : "http";
+      const expectedOrigin = `${protocol}://${host}`;
+      const origin = request.headers.origin;
+      if (origin && new URL(origin).origin !== expectedOrigin) throw new Error("invalid_origin");
+      const authRequest = new Request(`${expectedOrigin}${request.url ?? "/"}`, {
+        headers: { cookie: request.headers.cookie ?? "" },
+      });
+      const user = await withRequestContext(
+        { request: authRequest, appendResponseCookie: () => undefined },
+        () => getCurrentUser(),
+      );
+      if (!user || user.tenantStatus !== "active" || user.membershipStatus !== "active") {
+        throw new Error("unauthorized");
+      }
+      if ((connectionsByUser.get(user.id) ?? 0) >= 8) throw new Error("connection_limit");
+      presenceSockets.handleUpgrade(request, socket, head, (webSocket) => {
+        presenceAuthRequests.set(webSocket, authRequest);
+        presenceSockets.emit("connection", webSocket, user);
+      });
+    })().catch((error: unknown) => {
+      if (socket.destroyed) return;
+      const status = error instanceof Error && error.message === "unauthorized" ? "401 Unauthorized"
+        : error instanceof Error && error.message === "connection_limit" ? "429 Too Many Requests"
+          : "403 Forbidden";
+      socket.write(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
+      socket.destroy();
+    });
+  });
+
+  presenceSockets.on("connection", (webSocket: WebSocket, user: Awaited<ReturnType<typeof getCurrentUser>>) => {
+    if (!user) {
+      webSocket.close(1008, "Authentication required");
+      return;
+    }
+    const connectionId = randomUUID();
+    const identitySocket = webSocket as WebSocket & {
+      userId?: string;
+      tenantId?: string;
+      stationId?: string | null;
+      stationScope?: "headquarters" | "station" | null;
+      authStationId?: string | null;
+      authStationScope?: "headquarters" | "station" | null;
+      tenantRole?: string;
+      readyForEvents?: boolean;
+    };
+    identitySocket.userId = user.id;
+    identitySocket.tenantId = user.tenantId;
+    identitySocket.stationId = user.stationId;
+    identitySocket.stationScope = user.stationScope;
+    identitySocket.authStationId = user.stationId;
+    identitySocket.authStationScope = user.stationScope;
+    identitySocket.tenantRole = user.tenantRole;
+    connectionsByUser.set(user.id, (connectionsByUser.get(user.id) ?? 0) + 1);
+    let deviceKind = "web";
+    let deviceName = "";
+    let appVersion = "";
+    let persisted = false;
+    let lastDbTouch = 0;
+    let stationId = user.stationId;
+    let stationName = "";
+    let stationScopeResolved = false;
+    const database = getMasterDatabase();
+    const saveConnection = async () => {
+      if (!stationScopeResolved) {
+        if (user.stationScope === "station" && !stationId
+          && user.tenantRole !== "station_agent") {
+          throw new Error("station_assignment_invalid");
+        }
+        if (stationId) {
+          const assignedStation = await getTenantDatabase(user.tenantSlug).query<{ id: string; name: string }>(
+            `SELECT id, name FROM stations WHERE id = $1 AND status <> 'closed'`,
+            [stationId],
+          );
+          if (!assignedStation.rows[0]) throw new Error("station_assignment_invalid");
+          stationName = assignedStation.rows[0].name;
+        } else if (user.tenantRole === "station_agent" && user.stationScope !== "headquarters") {
+          const assignments = await getTenantDatabase(user.tenantSlug).query<{ station_id: string; name: string }>(
+            `SELECT station.id AS station_id, station.name
+             FROM station_staff staff
+             JOIN stations station ON station.id = staff.station_id
+             WHERE staff.platform_user_id = $1 AND staff.status = 'active'`,
+            [user.id],
+          );
+          if (assignments.rows.length !== 1) throw new Error("station_assignment_invalid");
+          stationId = assignments.rows[0].station_id;
+          stationName = assignments.rows[0].name;
+        }
+        stationScopeResolved = true;
+        identitySocket.stationId = stationId;
+        identitySocket.stationScope = stationId ? "station" : "headquarters";
+      }
+      await database.query(
+        `INSERT INTO device_presence
+           (id, tenant_id, user_id, station_id, station_name, client_kind, device_name, app_version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (id) DO UPDATE SET
+           station_id = EXCLUDED.station_id,
+           station_name = EXCLUDED.station_name,
+           client_kind = EXCLUDED.client_kind,
+           device_name = EXCLUDED.device_name,
+           app_version = EXCLUDED.app_version,
+           last_seen_at = NOW(), disconnected_at = NULL`,
+        [connectionId, user.tenantId, user.id, stationId, stationName, deviceKind, deviceName, appVersion],
+      );
+      persisted = true;
+      lastDbTouch = Date.now();
+      identitySocket.readyForEvents = true;
+    };
+    void saveConnection().then(() => {
+      if (webSocket.readyState === WebSocket.OPEN) {
+        webSocket.send(JSON.stringify({ type: "ready", heartbeatSeconds: 30 }));
+      }
+    }).catch(() => webSocket.close(1011, "Presence service unavailable"));
+
+    const touch = () => {
+      if (Date.now() - lastDbTouch < 20_000) return;
+      lastDbTouch = Date.now();
+      void database.query(
+        "UPDATE device_presence SET last_seen_at = NOW(), disconnected_at = NULL WHERE id = $1",
+        [connectionId],
+      ).catch(() => undefined);
+    };
+    webSocket.on("pong", () => {
+      touch();
+    });
+    webSocket.on("message", (data) => {
+      let payload: unknown;
+      try {
+        payload = JSON.parse(data.toString());
+      } catch {
+        webSocket.close(1003, "Expected JSON presence metadata");
+        return;
+      }
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+        webSocket.close(1003, "Invalid presence metadata");
+        return;
+      }
+      const message = payload as Record<string, unknown>;
+      if (message.type === "heartbeat") {
+        touch();
+        return;
+      }
+      if (message.type !== "metadata") {
+        webSocket.close(1008, "Unsupported presence message");
+        return;
+      }
+      const kinds = new Set(["web", "mobile", "desktop", "other"]);
+      if (typeof message.clientKind === "string" && kinds.has(message.clientKind)) {
+        deviceKind = message.clientKind;
+      }
+      const safeText = (value: unknown, maximum: number) => typeof value === "string"
+        ? value.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, maximum)
+        : "";
+      deviceName = safeText(message.deviceName, 80);
+      appVersion = safeText(message.appVersion, 40);
+      void saveConnection().catch(() => webSocket.close(1011, "Presence service unavailable"));
+    });
+    webSocket.on("close", () => {
+      const activeConnections = Math.max(0, (connectionsByUser.get(user.id) ?? 1) - 1);
+      if (activeConnections === 0) connectionsByUser.delete(user.id);
+      else connectionsByUser.set(user.id, activeConnections);
+      if (persisted) {
+        void database.query(
+          "UPDATE device_presence SET disconnected_at = NOW(), last_seen_at = NOW() WHERE id = $1 AND disconnected_at IS NULL",
+          [connectionId],
+        ).catch(() => undefined);
+      }
+    });
+    webSocket.on("error", () => undefined);
+  });
+  const presenceHeartbeat = setInterval(() => {
+    for (const webSocket of presenceSockets.clients) {
+      if (webSocket.readyState !== WebSocket.OPEN) continue;
+      const state = webSocket as WebSocket & { presenceAlive?: boolean };
+      if (state.presenceAlive === false) {
+        webSocket.terminate();
+        continue;
+      }
+      state.presenceAlive = false;
+      webSocket.ping();
+      if (Date.now() - (presenceAuthChecks.get(webSocket) ?? 0) > 60_000) {
+        presenceAuthChecks.set(webSocket, Date.now());
+        const authRequest = presenceAuthRequests.get(webSocket);
+        if (authRequest) {
+          void withRequestContext(
+            { request: authRequest, appendResponseCookie: () => undefined },
+            () => getCurrentUser(),
+          ).then(async (currentUser) => {
+            const authenticatedSocket = webSocket as WebSocket & {
+              userId?: string;
+              tenantId?: string;
+              authStationId?: string | null;
+              authStationScope?: "headquarters" | "station" | null;
+              stationId?: string | null;
+              tenantRole?: string;
+            };
+            if (!currentUser || currentUser.id !== authenticatedSocket.userId
+              || currentUser.tenantId !== authenticatedSocket.tenantId
+              || currentUser.stationId !== authenticatedSocket.authStationId
+              || currentUser.stationScope !== authenticatedSocket.authStationScope
+              || currentUser.tenantRole !== authenticatedSocket.tenantRole) {
+              webSocket.close(1008, "Session expired");
+              return;
+            }
+            let activeStationId = currentUser.stationId;
+            if (!activeStationId && currentUser.tenantRole === "station_agent"
+              && currentUser.stationScope !== "headquarters") {
+              const assignments = await getTenantDatabase(currentUser.tenantSlug).query<{ station_id: string }>(
+                `SELECT staff.station_id
+                 FROM station_staff staff
+                 JOIN stations station ON station.id = staff.station_id
+                 WHERE staff.platform_user_id = $1 AND staff.status = 'active'
+                   AND station.status <> 'closed'`,
+                [currentUser.id],
+              );
+              activeStationId = assignments.rows.length === 1 ? assignments.rows[0].station_id : null;
+            } else if (activeStationId) {
+              const assignedStation = await getTenantDatabase(currentUser.tenantSlug).query<{ id: string }>(
+                "SELECT id FROM stations WHERE id = $1 AND status <> 'closed'",
+                [activeStationId],
+              );
+              if (!assignedStation.rows[0]) activeStationId = null;
+            }
+            if (activeStationId !== authenticatedSocket.stationId) {
+              webSocket.close(1008, "Station assignment changed");
+            }
+          }).catch(() => webSocket.close(1011, "Session verification failed"));
+        }
+      }
+    }
+    void getMasterDatabase().query(
+      `UPDATE device_presence
+       SET disconnected_at = COALESCE(disconnected_at, last_seen_at)
+       WHERE disconnected_at IS NULL AND last_seen_at < NOW() - INTERVAL '2 minutes'`,
+    ).catch(() => undefined);
+  }, 30_000);
+  presenceSockets.on("connection", (webSocket: WebSocket) => {
+    webSocket.on("pong", () => {
+      (webSocket as WebSocket & { presenceAlive?: boolean }).presenceAlive = true;
+    });
+    (webSocket as WebSocket & { presenceAlive?: boolean }).presenceAlive = true;
+  });
+  configureTenantRealtimePublisher((tenantId, event) => {
+    for (const webSocket of presenceSockets.clients) {
+      if (webSocket.readyState !== WebSocket.OPEN) continue;
+      const state = webSocket as WebSocket & {
+        tenantId?: string;
+        stationId?: string | null;
+        stationScope?: "headquarters" | "station" | null;
+        tenantRole?: string;
+        readyForEvents?: boolean;
+      };
+      if (state.tenantId !== tenantId || !state.readyForEvents) continue;
+      if (event.stationId && state.stationScope === "station"
+        && state.stationId !== event.stationId) continue;
+      if (event.type === "payment.updated"
+        && !["tenant_owner", "admin", "manager", "finance", "viewer"].includes(state.tenantRole ?? "")) continue;
+      try {
+        webSocket.send(JSON.stringify(event));
+      } catch {
+        webSocket.terminate();
+      }
+    }
+  });
 
   app.use(express.raw({ type: () => true, limit: "10mb" }));
   app.use(async (request, response, next) => {
@@ -163,9 +456,10 @@ async function main() {
   });
 
   const host = process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1";
-  app.listen(port, host, () => {
+  server.listen(port, host, () => {
     console.log(`Cargo360 API and web server listening on port ${port}.`);
   });
+  server.on("close", () => clearInterval(presenceHeartbeat));
 }
 
 main().catch((error: unknown) => {

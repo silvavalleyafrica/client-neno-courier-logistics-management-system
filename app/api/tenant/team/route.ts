@@ -5,6 +5,7 @@ import {
   createInvitation,
   listTenantTeam,
   revokeTenantInvitation,
+  voidUndeliveredTenantInvitation,
   tenantInvitationRoles,
 } from "@/app/lib/invitations";
 import {
@@ -25,6 +26,24 @@ export async function GET(request: Request) {
   }
   try {
     const team = await listTenantTeam(context.user.tenantId);
+    if (context.stationAssignment) {
+      const membershipScope = await getMasterDatabase().query<{ user_id: string }>(
+        `SELECT user_id FROM tenant_memberships
+         WHERE tenant_id = $1 AND station_id = $2 AND status = 'active'`,
+        [context.user.tenantId, context.stationAssignment.id],
+      );
+      const scopedIds = new Set(membershipScope.rows.map((row) => row.user_id));
+      const scopedStaff = await context.database.query<{ user_id: string }>(
+        `SELECT platform_user_id AS user_id FROM station_staff
+         WHERE station_id = $1 AND status = 'active'`,
+        [context.stationAssignment.id],
+      );
+      scopedStaff.rows.forEach((row) => scopedIds.add(row.user_id));
+      team.members = team.members.filter((member) => scopedIds.has(member.id));
+      team.invitations = team.invitations.filter(
+        (invitation) => invitation.station_id === context.stationAssignment?.id,
+      );
+    }
     const assignments = await context.database.query<{
       user_id: string;
       station_id: string;
@@ -60,6 +79,7 @@ export async function PATCH(request: Request) {
   }
   const context = await requireTenantApiContext(request, "workspace:read");
   if (context instanceof Response) return context;
+  if (context.stationAssignment) return apiJson({ error: "Station-scoped accounts cannot manage workspace-wide team assignments." }, 403);
   if (!["tenant_owner", "admin"].includes(context.user.tenantRole)
     && context.user.systemRole !== "super_admin") {
     return apiJson({ error: "Workspace administrator access is required to assign station staff." }, 403);
@@ -111,6 +131,13 @@ export async function PATCH(request: Request) {
         );
       }
     });
+    await getMasterDatabase().query(
+      `UPDATE tenant_memberships
+       SET station_id = $3,
+           station_scope = CASE WHEN $3::UUID IS NULL THEN NULL ELSE 'station' END
+       WHERE user_id = $1 AND tenant_id = $2`,
+      [userId, context.user.tenantId, stationId],
+    );
 
     return apiJson({ success: true, stationId, stationName });
   } catch (error) {
@@ -125,6 +152,7 @@ export async function POST(request: Request) {
   }
   const context = await requireTenantApiContext(request, "workspace:read");
   if (context instanceof Response) return context;
+  if (context.stationAssignment) return apiJson({ error: "Station-scoped accounts cannot invite workspace-wide team members." }, 403);
   if (!["tenant_owner", "admin"].includes(context.user.tenantRole)
     && context.user.systemRole !== "super_admin") {
     return apiJson({ error: "Workspace administrator access is required to invite team members." }, 403);
@@ -176,6 +204,9 @@ export async function POST(request: Request) {
     return apiJson({ success: true, message: `Invitation sent to ${email.trim()}.` }, 201);
   } catch (error) {
     await revokeTenantInvitation(result.invitationId, context.user.tenantId);
+    if (result.firstYearInvoiceIssued) {
+      await voidUndeliveredTenantInvitation(result.invitationId, context.user.tenantId);
+    }
     console.error("Cargo360 workspace invitation email could not be delivered:", error instanceof Error ? error.message : "Unknown email error");
     return apiJson({ error: "The invitation could not be emailed. Check Resend configuration and try again." }, 503);
   }
@@ -187,6 +218,7 @@ export async function DELETE(request: Request) {
   }
   const context = await requireTenantApiContext(request, "workspace:read");
   if (context instanceof Response) return context;
+  if (context.stationAssignment) return apiJson({ error: "Station-scoped accounts cannot revoke workspace invitations." }, 403);
   if (!["tenant_owner", "admin"].includes(context.user.tenantRole)
     && context.user.systemRole !== "super_admin") {
     return apiJson({ error: "Workspace administrator access is required to revoke invitations." }, 403);

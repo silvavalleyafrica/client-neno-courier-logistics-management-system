@@ -23,6 +23,9 @@ export async function PATCH(
     return apiJson({ error: "Choose Open, Busy, or Closed." }, 400);
   }
   const { station } = await context.params;
+  if (apiContext.stationAssignment && apiContext.stationAssignment.id !== station) {
+    return apiJson({ error: "Station-assigned accounts can only update their own station." }, 403);
+  }
 
   try {
     const updated = await withTenantTransaction(apiContext.database, async (client) => {

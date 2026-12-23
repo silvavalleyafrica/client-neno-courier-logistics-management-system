@@ -35,8 +35,9 @@ export async function POST(
         notes: string;
         reference: string;
         status: string;
+        location: string;
       }>(
-        `SELECT amount_kes, fields, name, notes, reference, status
+        `SELECT amount_kes, fields, name, notes, reference, status, location
          FROM module_records
          WHERE id = $1 AND module_key = $2
          FOR UPDATE`,
@@ -44,16 +45,28 @@ export async function POST(
       );
       const quotation = quotationResult.rows[0];
       if (!quotation) throw new TenantApiError("Quotation was not found.", 404);
+      if (apiContext.stationAssignment) {
+        const quotationStation = String(
+          quotation.fields.location || quotation.fields.station || quotation.location || "",
+        ).trim().toLowerCase();
+        if (quotationStation !== apiContext.stationAssignment.name.toLowerCase()) {
+          throw new TenantApiError("Station-assigned accounts can only invoice quotations for their assigned station.", 403);
+        }
+      }
       if (quotation.status !== "Accepted") {
         throw new TenantApiError("Only accepted quotations can be invoiced.", 409);
       }
 
       const existingInvoice = await client.query<{ id: string; reference: string }>(
-        `SELECT id, reference
+        `SELECT id, reference, location, fields
          FROM module_records
          WHERE module_key = $1 AND fields->>'quotationId' = $2
+           AND (
+             NOT $3::BOOLEAN
+             OR COALESCE(NULLIF(fields->>'location', ''), NULLIF(fields->>'station', ''), NULLIF(location, '')) = $4
+           )
          LIMIT 1`,
-        [invoiceModule.key, quotationId],
+        [invoiceModule.key, quotationId, Boolean(apiContext.stationAssignment), apiContext.stationAssignment?.name ?? ""],
       );
       if (existingInvoice.rows[0]) {
         return { ...existingInvoice.rows[0], created: false };
@@ -87,10 +100,11 @@ export async function POST(
         `INSERT INTO module_records
            (id, module_key, name, reference, status, owner, location, amount_kes, notes, fields, created_by_user_id)
          VALUES (
-           $1, $2, $3, $4, 'Awaiting payment', $5, '', $6, $7,
+           $1, $2, $3, $4, 'Awaiting payment', $5, $12, $6, $7,
            jsonb_build_object(
              'customerId', $8::TEXT,
              'quotationId', $9::TEXT,
+             'location', $12::TEXT,
              'serviceType', $10::TEXT,
              'issueDate', CURRENT_DATE::TEXT,
              'dueDate', (CURRENT_DATE + INTERVAL '30 days')::DATE::TEXT
@@ -109,6 +123,7 @@ export async function POST(
           quotationId,
           quotation.fields.serviceType || "",
           apiContext.user.id,
+          apiContext.stationAssignment?.name ?? "",
         ],
       );
       return { id, reference: invoiceReference, created: true };

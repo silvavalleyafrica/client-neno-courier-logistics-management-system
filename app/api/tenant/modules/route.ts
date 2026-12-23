@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { moduleByKey } from "@/app/data/module-catalog";
 import { assertUniqueEmployeeEmail, employeeContactFields, loadActiveDriverEmployee } from "@/app/lib/tenant-employees";
+import { syncEmployeePlatformAccess } from "@/app/lib/employee-platform-access";
 import {
   refreshCustomerInvoiceStatus,
   validateCustomerInvoicePayment,
@@ -10,6 +11,7 @@ import {
   validateSupplierInvoicePayment,
 } from "@/app/lib/tenant-supplier-invoice-payments";
 import { assignDriverToVehicle } from "@/app/lib/tenant-vehicle-assignments";
+import { publishTenantPayment } from "@/app/lib/realtime";
 import {
   isInventoryMovementModule,
   synchronizeInventoryStock,
@@ -81,6 +83,15 @@ export async function POST(request: Request) {
       throw new TenantApiError("Choose a supported staff workspace.");
     }
     const fields = parseFields(input.fields ?? {});
+    if (context.stationAssignment) {
+      const target = fields.location || fields.station || (typeof input.location === "string" ? input.location : "");
+      if (target.trim().toLowerCase() !== context.stationAssignment.name.toLowerCase()) {
+        throw new TenantApiError("Station-assigned accounts can only create records for their assigned station.", 403);
+      }
+      if (fields.platformAccess === "true") {
+        throw new TenantApiError("Station-scoped accounts cannot enable workspace-wide platform access.", 403);
+      }
+    }
 
     if (moduleEntry.title === "Vehicles") {
       const vehicle = vehicleRecord(input, fields);
@@ -122,7 +133,7 @@ export async function POST(request: Request) {
       ? 0
       : positiveAmount(input.amount, "Record amount", true);
     const notes = optionalText(input.notes, 5000) ?? "";
-    const id = randomUUID();
+    let id: string = randomUUID();
 
     if (moduleEntry.title === "Vehicle Assignments") {
       await withTenantTransaction(context.database, async (client) => {
@@ -146,9 +157,23 @@ export async function POST(request: Request) {
       return apiJson({ id }, 201);
     }
 
+    let employeeEmail: string | null = null;
+    let existingEmployeeId: string | null = null;
     if (moduleEntry.title === "Employees") {
       const { email } = employeeContactFields(fields);
-      await assertUniqueEmployeeEmail(context.database, email);
+      const existing = await context.database.query<{ id: string }>(
+        `SELECT id
+         FROM module_records
+         WHERE module_key = $1 AND created_by_user_id = $2
+           AND LOWER(BTRIM(COALESCE(fields->>'email', ''))) = LOWER(BTRIM($3))
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [moduleKey, context.user.id, email],
+      );
+      existingEmployeeId = existing.rows[0]?.id ?? null;
+      await assertUniqueEmployeeEmail(context.database, email, existingEmployeeId ?? undefined);
+      employeeEmail = email.toLowerCase();
+      if (existingEmployeeId) id = existingEmployeeId;
     }
 
     if (moduleEntry.title === "Payments") {
@@ -192,6 +217,20 @@ export async function POST(request: Request) {
           await refreshCustomerInvoiceStatus(client, invoiceId);
         }
       });
+      void publishTenantPayment({
+        tenantId: context.user.tenantId,
+        database: context.database,
+        stationName: fields.location || fields.station || location,
+        paymentKind: "customer",
+        reference: reference || name,
+        amountKes: amount,
+        status,
+      }).catch((error: unknown) => {
+        console.error(
+          "Customer payment realtime alert could not be published:",
+          error instanceof Error ? error.name : "Unknown error",
+        );
+      });
       return apiJson({ id }, 201);
     }
 
@@ -229,6 +268,20 @@ export async function POST(request: Request) {
         );
         if (invoiceId) await refreshSupplierInvoiceStatus(client, invoiceId);
         return { id };
+      });
+      void publishTenantPayment({
+        tenantId: context.user.tenantId,
+        database: context.database,
+        stationName: fields.location || fields.station || location,
+        paymentKind: "supplier",
+        reference: reference || name,
+        amountKes: amount,
+        status,
+      }).catch((error: unknown) => {
+        console.error(
+          "Supplier payment realtime alert could not be published:",
+          error instanceof Error ? error.name : "Unknown error",
+        );
       });
       return apiJson(saved, 201);
     }
@@ -291,25 +344,55 @@ export async function POST(request: Request) {
       return apiJson(saved, 201);
     }
 
-    await context.database.query(
-      `INSERT INTO module_records
-         (id, module_key, name, reference, status, owner, location, amount_kes, notes, fields, created_by_user_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::JSONB, $11)`,
-      [
-        id,
-        moduleKey,
-        name,
-        reference,
-        status,
-        owner,
-        location,
-        amount,
-        notes,
-        JSON.stringify(fields),
-        context.user.id,
-      ],
-    );
-    return apiJson({ id }, 201);
+    if (existingEmployeeId) {
+      await context.database.query(
+        `UPDATE module_records
+         SET name = $2, reference = $3, status = $4, owner = $5, location = $6,
+             amount_kes = $7, notes = $8, fields = $9::JSONB, updated_at = NOW()
+         WHERE id = $1 AND module_key = $10`,
+        [id, name, reference, status, owner, location, amount, notes, JSON.stringify(fields), moduleKey],
+      );
+    } else {
+      await context.database.query(
+        `INSERT INTO module_records
+           (id, module_key, name, reference, status, owner, location, amount_kes, notes, fields, created_by_user_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::JSONB, $11)`,
+        [
+          id,
+          moduleKey,
+          name,
+          reference,
+          status,
+          owner,
+          location,
+          amount,
+          notes,
+          JSON.stringify(fields),
+          context.user.id,
+        ],
+      );
+    }
+    let platformAccessStatus: string | undefined;
+    if (moduleEntry.title === "Employees" && employeeEmail) {
+      const access = await syncEmployeePlatformAccess({
+        request,
+        user: context.user,
+        employeeId: id,
+        employeeName: name,
+        email: employeeEmail,
+        fields,
+      });
+      platformAccessStatus = access.invited
+        ? "invited"
+        : access.active
+          ? "updated"
+          : access.pending
+            ? "pending"
+            : fields.platformAccess === "true"
+              ? "enabled"
+              : "disabled";
+    }
+    return apiJson({ id, ...(platformAccessStatus ? { platformAccessStatus } : {}) }, 201);
   } catch (error) {
     return handleApiError(error);
   }

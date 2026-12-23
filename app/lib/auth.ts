@@ -34,6 +34,8 @@ export type AuthenticatedUser = {
   tenantStatus: "active" | "suspended" | "provisioning";
   membershipStatus: "active" | "suspended";
   platformAccess: boolean;
+  stationId: string | null;
+  stationScope: "headquarters" | "station" | null;
 };
 
 function derivePassword(password: string, salt: string) {
@@ -367,7 +369,9 @@ export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
          WHEN u.system_role = 'platform_support' THEN 'active'
          ELSE 'suspended'
        END AS "membershipStatus",
-       s.platform_access AS "platformAccess"
+       s.platform_access AS "platformAccess",
+       m.station_id AS "stationId",
+       m.station_scope AS "stationScope"
      FROM auth_sessions s
      JOIN platform_users u ON u.id = s.user_id
      LEFT JOIN tenant_memberships m

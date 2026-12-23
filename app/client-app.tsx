@@ -41,6 +41,7 @@ import { PlatformOrganizationRegistry } from "./components/platform-admin-dashbo
 import { PlatformInviteForm } from "./components/platform-invite-form";
 import { PlatformSupportDesk } from "./components/platform-support-desk";
 import PublicTracking from "./components/public-tracking";
+import ConnectedDevicesView from "./components/connected-devices-view";
 
 const NenoApp = lazy(() => import("./components/neno-app"));
 
@@ -690,6 +691,8 @@ function PlatformAdminRoute() {
     content = <PlatformOrganizationRegistry view="onboarding" />;
   } else if (pathname === "/platform-admin/billing") {
     content = <PlatformDataView view="billing" />;
+  } else if (pathname === "/platform-admin/devices") {
+    content = <ConnectedDevicesView />;
   } else if (pathname === "/platform-admin/users") {
     content = <PlatformDataView view="users" />;
   } else if (pathname === "/platform-admin/settings") {
@@ -711,6 +714,7 @@ function PlatformDataView({ view }: { view: "overview" | "billing" | "users" | "
     currentUserId?: string;
     plans?: Parameters<typeof BillingView>[0]["plans"];
     subscriptions?: Parameters<typeof BillingView>[0]["subscriptions"];
+    invoices?: Parameters<typeof BillingView>[0]["invoices"];
   } & Record<string, unknown>>(`/api/platform/admin-data/${view}`);
   if (loading) return <AppLoading label="Loading platform workspace" />;
   if (error || !data) return <DataError message={error || "Platform data could not be loaded."} />;
@@ -718,7 +722,7 @@ function PlatformDataView({ view }: { view: "overview" | "billing" | "users" | "
     return <OverviewView summary={data as Parameters<typeof OverviewView>[0]["summary"]} />;
   }
   if (view === "billing") {
-    return <BillingView plans={data.plans ?? []} subscriptions={data.subscriptions ?? []} />;
+    return <BillingView plans={data.plans ?? []} subscriptions={data.subscriptions ?? []} invoices={data.invoices ?? []} />;
   }
   if (view === "users") {
     return (

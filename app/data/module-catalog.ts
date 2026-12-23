@@ -17,7 +17,7 @@ export const moduleGroups: ModuleGroup[] = [
   {
     key: "workspace",
     title: "Workspace",
-    items: ["Command Centre", "Business Intelligence"],
+    items: ["Command Centre", "Business Intelligence", "Connected Devices"],
   },
   {
     key: "courier-operations",
@@ -341,6 +341,7 @@ export const defaultRolePermissions: Record<string, string[]> = {
     "reports-analytics",
   ],
   "Station Manager": [
+    "workspace",
     "courier-operations",
     "station-management",
     "customers-crm",

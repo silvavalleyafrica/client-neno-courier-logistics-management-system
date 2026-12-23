@@ -38,8 +38,8 @@ export async function POST(request: Request) {
     const scheduledAt = parseScheduledAt(input.scheduledAt);
 
     const assignment = await withTenantTransaction(context.database, async (client) => {
-      const shipmentResult = await client.query<{ id: string; status: string }>(
-        `SELECT id, status
+      const shipmentResult = await client.query<{ id: string; status: string; origin_station_id: string; destination_station_id: string }>(
+        `SELECT id, status, origin_station_id, destination_station_id
          FROM shipments
          WHERE waybill_no = $1
          FOR UPDATE`,
@@ -47,6 +47,10 @@ export async function POST(request: Request) {
       );
       const shipment = shipmentResult.rows[0];
       if (!shipment) throw new TenantApiError("Shipment waybill was not found.", 404);
+      if (context.stationAssignment
+        && shipment.destination_station_id !== context.stationAssignment.id) {
+        throw new TenantApiError("Station-assigned accounts can only assign deliveries for their destination station.", 403);
+      }
       if (!["Awaiting collection", "At pickup station", "Arrived at destination station", "Delivery attempted"].includes(shipment.status)) {
         throw new TenantApiError("This shipment is not eligible for delivery assignment.", 409);
       }

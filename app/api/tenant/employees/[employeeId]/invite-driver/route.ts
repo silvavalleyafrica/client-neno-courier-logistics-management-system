@@ -1,11 +1,12 @@
 import { getMasterDatabase } from "@/app/lib/database";
 import { getEmailBaseUrl, sendCargoEmail } from "@/app/lib/email";
-import { createInvitation, revokeTenantInvitation } from "@/app/lib/invitations";
+import { createInvitation, revokeTenantInvitation, voidUndeliveredTenantInvitation } from "@/app/lib/invitations";
 import {
   apiJson,
   requireTenantApiContext,
 } from "@/app/lib/tenant-api";
 import { moduleByTitle } from "@/app/data/module-catalog";
+import { resolveEmployeeStationId } from "@/app/lib/tenant-employees";
 
 export async function POST(
   request: Request,
@@ -37,6 +38,9 @@ export async function POST(
       || employee.fields.department?.trim().toLowerCase() !== "driver") {
       return apiJson({ error: "Only active employees in the Driver department can be invited as drivers." }, 409);
     }
+    if (employee.fields.platformAccess !== "true" || employee.fields.accessRole !== "driver") {
+      return apiJson({ error: "Enable Platform access and assign the Driver workspace role on this employee profile before sending an invitation." }, 409);
+    }
 
     const email = employee.fields.email?.trim().toLowerCase();
     const phone = employee.fields.phone?.trim();
@@ -61,6 +65,14 @@ export async function POST(
       }, 409);
     }
 
+    const stationId = await resolveEmployeeStationId(
+      apiContext.database,
+      employee.fields.location || "",
+    );
+    if (apiContext.stationAssignment && stationId !== apiContext.stationAssignment.id) {
+      return apiJson({ error: "Station-scoped accounts can only invite employees assigned to their station." }, 403);
+    }
+
     const invitation = await createInvitation({
       email,
       fullName: employee.name,
@@ -68,6 +80,9 @@ export async function POST(
       tenantId: apiContext.user.tenantId,
       tenantRole: "driver",
       invitedByUserId: apiContext.user.id,
+      stationId,
+      stationScope: stationId ? "station" : "headquarters",
+      employeeId,
     });
     if (!invitation.created) {
       return apiJson({ error: "This organization is not active and cannot invite members." }, 409);
@@ -89,6 +104,9 @@ export async function POST(
       });
     } catch (error) {
       await revokeTenantInvitation(invitation.invitationId, apiContext.user.tenantId);
+      if (invitation.firstYearInvoiceIssued) {
+        await voidUndeliveredTenantInvitation(invitation.invitationId, apiContext.user.tenantId);
+      }
       console.error("Cargo360 driver invitation email could not be delivered:", error instanceof Error ? error.message : "Unknown email error");
       return apiJson({ error: "The driver invitation could not be emailed. Check email configuration and try again." }, 503);
     }

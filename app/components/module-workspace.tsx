@@ -102,11 +102,18 @@ function recordBelongsToStation(record: ModuleRecord, stationName: string) {
   return recordStationName(record).toLowerCase() === stationName.toLowerCase();
 }
 
+function canonicalStationLocation(value: string) {
+  return ["hq", "headquarters", "headquarters / hq", "network-wide"].includes(value.trim().toLowerCase())
+    ? "HQ"
+    : value;
+}
+
 function recordMatchesStationScope(record: ModuleRecord, stationName: string) {
   const recordStation = recordStationName(record);
   return (
     !recordStation ||
     recordStation.toLowerCase() === "network-wide" ||
+    ["hq", "headquarters", "headquarters / hq"].includes(recordStation.toLowerCase()) ||
     recordBelongsToStation(record, stationName)
   );
 }
@@ -2630,7 +2637,11 @@ function ReadOnlyModuleWorkspace({
                   <td>{employee.fields.jobTitle || "—"}</td>
                   <td>{employee.fields.department || "—"}</td>
                   <td>
-                    {employee.fields.location || employee.location || "—"}
+                    {["hq", "headquarters", "headquarters / hq"].includes(
+                      (employee.fields.location || employee.location || "").trim().toLowerCase(),
+                    )
+                      ? "Headquarters / HQ"
+                      : employee.fields.location || employee.location || "—"}
                   </td>
                   <td>
                     <StatusTag status={employee.status} />
@@ -5862,14 +5873,26 @@ function RecordForm({
       disabled: false,
     });
   }
-  const currentStation = String(
+  const currentStation = canonicalStationLocation(String(
     record?.location || record?.fields.location || "",
-  ).trim();
-  const stationOptions = stations.map((station) => ({
-    value: station.name,
-    label: `${station.name}${station.location ? ` · ${station.location}` : ""}${station.status === "Open" ? "" : ` · ${station.status}`}`,
-    disabled: station.status === "Closed" && station.name !== currentStation,
-  }));
+  ).trim());
+  const stationOptions = [
+    ...(isEmployee
+      ? [{ value: "HQ", label: "Headquarters / HQ · network-wide", disabled: false }]
+      : []),
+    ...stations
+      .filter((station) => !isEmployee || ![
+        "hq",
+        "headquarters",
+        "headquarters / hq",
+        "network-wide",
+      ].includes(station.name.trim().toLowerCase()))
+      .map((station) => ({
+        value: station.name,
+        label: `${station.name}${station.location ? ` · ${station.location}` : ""}${station.status === "Open" ? "" : ` · ${station.status}`}`,
+        disabled: station.status === "Closed" && station.name !== currentStation,
+      })),
+  ];
   if (
     currentStation &&
     !stationOptions.some((option) => option.value === currentStation)
@@ -5882,6 +5905,15 @@ function RecordForm({
   }
   const [selectedDepartment, setSelectedDepartment] =
     useState(currentDepartment);
+  const platformAccessDefault = record
+    ? record.fields.platformAccess === "true"
+    : true;
+  const [platformAccessEnabled, setPlatformAccessEnabled] = useState(
+    platformAccessDefault,
+  );
+  useEffect(() => {
+    setPlatformAccessEnabled(platformAccessDefault);
+  }, [platformAccessDefault, record?.id]);
   const statuses = Array.from(
     new Set([...getModuleStatuses(module), ...(record ? [record.status] : [])]),
   );
@@ -6148,6 +6180,38 @@ function RecordForm({
                                 : field.key === "amount"
                                   ? record?.amount
                                   : ""));
+              if (isEmployee && field.key === "accessRole" && !platformAccessEnabled) {
+                return null;
+              }
+              if (isEmployee && field.key === "platformAccess") {
+                return (
+                  <div className="employee-platform-access-toggle" key={field.key}>
+                    <input type="hidden" name={field.key} value="false" />
+                    <label className="employee-platform-access-control">
+                      <span className="employee-platform-access-copy">
+                        <strong id="employee-platform-access-label">Platform access</strong>
+                        <small id="employee-platform-access-description">
+                          Invite this employee to Cargo360. Enabled users count as billable seats.
+                        </small>
+                      </span>
+                      <span className="employee-platform-switch">
+                      <input
+                        type="checkbox"
+                        name={field.key}
+                        value="true"
+                        role="switch"
+                        aria-labelledby="employee-platform-access-label"
+                        aria-describedby="employee-platform-access-description"
+                        aria-checked={platformAccessEnabled}
+                        checked={platformAccessEnabled}
+                        onChange={(event) => setPlatformAccessEnabled(event.target.checked)}
+                      />
+                        <span className="employee-platform-switch-track" aria-hidden="true" />
+                      </span>
+                    </label>
+                  </div>
+                );
+              }
               if (isEmployee && field.key === "department") {
                 return (
                   <div className="employee-department-field" key={field.key}>
@@ -6179,7 +6243,7 @@ function RecordForm({
                     className="employee-form-select"
                     label={field.label}
                     name={field.key}
-                    defaultValue={String(value ?? "")}
+                    defaultValue={canonicalStationLocation(String(value ?? ""))}
                     options={stationOptions}
                     placeholder={
                       stationOptions.some((option) => !option.disabled)
@@ -6229,15 +6293,18 @@ function RecordForm({
                     label={field.label}
                     name={field.key}
                     defaultValue={String(
-                      value ||
-                        (module.title === "Employees"
+                      value || (field.key === "accessRole"
+                        ? "viewer"
+                        : module.title === "Employees"
                           ? "Active"
                           : (field.options?.[0] ?? statuses[0] ?? "Draft")),
                     )}
-                    required={field.required}
+                    required={field.key === "accessRole" ? platformAccessEnabled : field.required}
                     options={(field.options ?? statuses).map((status) => ({
                       value: status,
-                      label: status,
+                      label: field.key === "accessRole"
+                        ? status.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase())
+                        : status,
                     }))}
                   />
                 );

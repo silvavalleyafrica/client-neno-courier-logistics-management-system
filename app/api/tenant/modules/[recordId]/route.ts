@@ -1,5 +1,6 @@
 import { moduleByKey, moduleByTitle } from "@/app/data/module-catalog";
 import { assertUniqueEmployeeEmail, employeeContactFields, loadActiveDriverEmployee } from "@/app/lib/tenant-employees";
+import { syncEmployeePlatformAccess } from "@/app/lib/employee-platform-access";
 import {
   refreshCustomerInvoiceStatus,
   validateCustomerInvoicePayment,
@@ -8,6 +9,7 @@ import {
   refreshSupplierInvoiceStatus,
   validateSupplierInvoicePayment,
 } from "@/app/lib/tenant-supplier-invoice-payments";
+import { publishTenantPayment } from "@/app/lib/realtime";
 import { assignDriverToVehicle } from "@/app/lib/tenant-vehicle-assignments";
 import {
   isInventoryMovementModule,
@@ -80,6 +82,29 @@ export async function PATCH(
     const moduleEntry = moduleByKey.get(moduleKey);
     if (!moduleEntry || moduleEntry.standalone) throw new TenantApiError("Choose a supported staff workspace.");
     const fields = parseFields(input.fields ?? {});
+    if (apiContext.stationAssignment) {
+      const current = await apiContext.database.query<{
+        module_key: string;
+        location: string;
+        fields: Record<string, string>;
+      }>(
+        "SELECT module_key, location, fields FROM module_records WHERE id = $1",
+        [recordId],
+      );
+      const existing = current.rows[0];
+      if (!existing || existing.module_key !== moduleKey) {
+        throw new TenantApiError("Record was not found.", 404);
+      }
+      const stationName = apiContext.stationAssignment.name.toLowerCase();
+      const existingStation = String(existing.fields.location || existing.fields.station || existing.location || "").trim().toLowerCase();
+      const targetStation = String(fields.location || fields.station || input.location || "").trim().toLowerCase();
+      if (existingStation !== stationName || targetStation !== stationName) {
+        throw new TenantApiError("Station-assigned accounts can only update records for their assigned station.", 403);
+      }
+      if (fields.platformAccess === "true") {
+        throw new TenantApiError("Station-scoped accounts cannot enable workspace-wide platform access.", 403);
+      }
+    }
 
     if (recordId.startsWith("vehicle-") && moduleEntry.title === "Vehicles") {
       const originalRegistration = decodeURIComponent(recordId.slice("vehicle-".length));
@@ -264,6 +289,20 @@ export async function PATCH(
         }
         return { id: recordId };
       });
+      void publishTenantPayment({
+        tenantId: apiContext.user.tenantId,
+        database: apiContext.database,
+        stationName: fields.location || fields.station || location,
+        paymentKind: "customer",
+        reference: reference || name,
+        amountKes: amount,
+        status,
+      }).catch((error: unknown) => {
+        console.error(
+          "Customer payment realtime alert could not be published:",
+          error instanceof Error ? error.name : "Unknown error",
+        );
+      });
       return apiJson(updated);
     }
 
@@ -344,6 +383,20 @@ export async function PATCH(
           await refreshSupplierInvoiceStatus(client, affectedInvoiceId);
         }
         return { id: recordId };
+      });
+      void publishTenantPayment({
+        tenantId: apiContext.user.tenantId,
+        database: apiContext.database,
+        stationName: fields.location || fields.station || location,
+        paymentKind: "supplier",
+        reference: reference || name,
+        amountKes: amount,
+        status,
+      }).catch((error: unknown) => {
+        console.error(
+          "Supplier payment realtime alert could not be published:",
+          error instanceof Error ? error.name : "Unknown error",
+        );
       });
       return apiJson(updated);
     }
@@ -491,7 +544,28 @@ export async function PATCH(
       ],
     );
     if (result.rowCount === 0) throw new TenantApiError("Record was not found.", 404);
-    return apiJson({ id: recordId });
+    let platformAccessStatus: string | undefined;
+    if (moduleEntry.title === "Employees") {
+      const { email } = employeeContactFields(fields);
+      const access = await syncEmployeePlatformAccess({
+        request,
+        user: apiContext.user,
+        employeeId: recordId,
+        employeeName: name,
+        email: email.toLowerCase(),
+        fields,
+      });
+      platformAccessStatus = access.invited
+        ? "invited"
+        : access.active
+          ? "updated"
+          : access.pending
+            ? "pending"
+            : fields.platformAccess === "true"
+              ? "enabled"
+              : "disabled";
+    }
+    return apiJson({ id: recordId, ...(platformAccessStatus ? { platformAccessStatus } : {}) });
   } catch (error) {
     return handleApiError(error);
   }
@@ -528,16 +602,40 @@ export async function DELETE(
       return apiJson(result);
     }
 
+    if (apiContext.stationAssignment && recordId.startsWith("vehicle-")) {
+      throw new TenantApiError("Station-scoped accounts cannot delete organization-wide fleet records.", 403);
+    }
     const record = await apiContext.database.query<{
       fields: Record<string, string>;
       module_key: string;
+      name: string;
+      location: string;
     }>(
-      `SELECT module_key, fields
+      `SELECT module_key, fields, name, location
        FROM module_records
        WHERE id = $1`,
       [recordId],
     );
     const recordModule = moduleByKey.get(record.rows[0]?.module_key ?? "");
+    if (!record.rows[0]) throw new TenantApiError("Record was not found.", 404);
+    if (apiContext.stationAssignment) {
+      const recordStation = String(
+        record.rows[0].fields.location || record.rows[0].fields.station || record.rows[0].location || "",
+      ).trim().toLowerCase();
+      if (recordStation !== apiContext.stationAssignment.name.toLowerCase()) {
+        throw new TenantApiError("Station-assigned accounts can only delete records for their assigned station.", 403);
+      }
+    }
+    if (recordModule?.title === "Employees" && record.rows[0].fields.email) {
+      await syncEmployeePlatformAccess({
+        request,
+        user: apiContext.user,
+        employeeId: recordId,
+        employeeName: record.rows[0].name,
+        email: record.rows[0].fields.email.toLowerCase(),
+        fields: { ...record.rows[0].fields, platformAccess: "false" },
+      });
+    }
     if (recordModule?.title === "Asset Disposal") {
       const deleted = await withTenantTransaction(apiContext.database, async (client) => {
         const existing = await client.query<{

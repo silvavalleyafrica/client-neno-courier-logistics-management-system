@@ -9,6 +9,7 @@ import {
 } from "@/app/lib/tenant-api";
 import { enqueueShipmentNotice } from "@/app/lib/tenant-notifications";
 import { processTenantEmailNotifications } from "@/app/lib/notification-delivery";
+import { publishTenantNotification } from "@/app/lib/realtime";
 
 export async function PATCH(
   request: Request,
@@ -28,6 +29,7 @@ export async function PATCH(
 
   try {
     const updated = await withTenantTransaction(apiContext.database, async (client) => {
+      const notificationEvents: Awaited<ReturnType<typeof enqueueShipmentNotice>>[] = [];
       const result = await client.query<{
         id: string;
         status: string;
@@ -68,7 +70,7 @@ export async function PATCH(
         }
       }
 
-      if (apiContext.user.tenantRole === "station_agent") {
+      if (apiContext.stationAssignment) {
         if (action === "dispatch") {
           const origins = await client.query<{ total: number; assigned: number }>(
             `SELECT
@@ -170,7 +172,7 @@ export async function PATCH(
           [manifest.id],
         );
         for (const shipment of shipments.rows) {
-          await enqueueShipmentNotice(client, shipment.id, "Arrived at destination station");
+          notificationEvents.push(await enqueueShipmentNotice(client, shipment.id, "Arrived at destination station"));
         }
       } else {
         if (manifest.status !== "Arrived") {
@@ -197,14 +199,22 @@ export async function PATCH(
         }
       }
 
-      return { id: manifestNumber, status: action };
+      return { id: manifestNumber, status: action, notificationEvents };
     });
+    const { notificationEvents, ...response } = updated;
+    for (const notification of notificationEvents) {
+      if (!notification) continue;
+      const { stationIds, ...event } = notification;
+      for (const stationId of stationIds) {
+        publishTenantNotification({ tenantId: apiContext.user.tenantId, stationId, ...event });
+      }
+    }
     try {
       const emailNotifications = await processTenantEmailNotifications(apiContext.database);
-      return apiJson({ ...updated, emailNotifications });
+      return apiJson({ ...response, emailNotifications });
     } catch (error) {
       console.error("Cargo360 manifest notification dispatch failed after the manifest update committed:", error);
-      return apiJson({ ...updated, emailNotifications: { sent: 0, queued: true, reason: "dispatch_error" } });
+      return apiJson({ ...response, emailNotifications: { sent: 0, queued: true, reason: "dispatch_error" } });
     }
   } catch (error) {
     return handleApiError(error);

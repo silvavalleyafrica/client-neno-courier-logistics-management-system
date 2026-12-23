@@ -15,6 +15,7 @@ import type { Notice } from "./workspace-types";
 import { hasTenantPermission, type TenantStationAssignment } from "./tenant-api";
 import type { AuthenticatedUser } from "./auth";
 import type { Pool } from "pg";
+import { getMasterDatabase } from "./database";
 
 function dateTime(value: Date | string | null) {
   return value ? formatKenyanDateTime(new Date(value)) : "";
@@ -35,7 +36,7 @@ export async function loadTenantWorkspace(
   stationAssignment: TenantStationAssignment | null = null,
   stationAssignmentError: string | null = null,
 ) {
-  const stationScoped = user.tenantRole === "station_agent";
+  const stationScoped = Boolean(stationAssignment);
   const driverScoped = user.tenantRole === "driver";
   const employeesModuleKey = moduleByTitle.get("Employees")?.key ?? "";
   const stationQueryValues = [stationScoped, stationAssignment?.id ?? null];
@@ -70,6 +71,7 @@ export async function loadTenantWorkspace(
        FROM stations s
        LEFT JOIN shipments sh ON sh.destination_station_id = s.id
          AND (NOT $1::BOOLEAN OR ($2::UUID IS NOT NULL AND s.id = $2))
+       WHERE NOT $1::BOOLEAN OR ($2::UUID IS NOT NULL AND s.id = $2)
        GROUP BY s.id
        ORDER BY s.name`,
       stationQueryValues,
@@ -243,7 +245,9 @@ export async function loadTenantWorkspace(
          FROM financial_entries f
          JOIN finance_categories category ON category.id = f.category_id
          LEFT JOIN stations station ON station.id = f.station_id
+         WHERE NOT $1::BOOLEAN OR ($2::UUID IS NOT NULL AND f.station_id = $2)
          ORDER BY f.occurred_at DESC`,
+        stationQueryValues,
       )
       : Promise.resolve({ rows: [] }),
     database.query(
@@ -257,10 +261,18 @@ export async function loadTenantWorkspace(
          shipment.waybill_no
        FROM workspace_notifications notification
        LEFT JOIN shipments shipment ON shipment.id = notification.shipment_id
-       WHERE notification.recipient_user_id IS NULL OR notification.recipient_user_id = $1
+       WHERE (notification.recipient_user_id IS NULL OR notification.recipient_user_id = $1)
+         AND (
+           NOT $2::BOOLEAN
+           OR (shipment.id IS NULL AND notification.recipient_user_id = $1)
+           OR (
+             shipment.id IS NOT NULL AND $3::UUID IS NOT NULL
+             AND (shipment.origin_station_id = $3 OR shipment.destination_station_id = $3)
+           )
+         )
        ORDER BY notification.created_at DESC
        LIMIT 100`,
-      [user.id],
+      [user.id, stationScoped, stationAssignment?.id ?? null],
     ),
     database.query(
       `SELECT
@@ -276,7 +288,12 @@ export async function loadTenantWorkspace(
          fields,
          updated_at
        FROM module_records
+       WHERE NOT $1::BOOLEAN
+          OR COALESCE(NULLIF(fields->>'location', ''), NULLIF(fields->>'station', ''), NULLIF(location, '')) = (
+            SELECT name FROM stations WHERE id = $2
+          )
        ORDER BY updated_at DESC`,
+      stationQueryValues,
     ),
     database.query(
       `SELECT
@@ -304,10 +321,16 @@ export async function loadTenantWorkspace(
          AND LOWER(product.status) = 'active'
          AND warehouse.module_key = $2
          AND LOWER(warehouse.status) NOT IN ('closed', 'inactive')
+         AND (
+           NOT $3::BOOLEAN
+           OR COALESCE(station.name, '') = (SELECT name FROM stations WHERE id = $4)
+         )
        ORDER BY product.name, warehouse.name`,
       [
         moduleByTitle.get("Products & Items")?.key ?? "",
         moduleByTitle.get("Warehouses")?.key ?? "",
+        stationScoped,
+        stationAssignment?.id ?? null,
       ],
     ),
     database.query(
@@ -331,7 +354,13 @@ export async function loadTenantWorkspace(
          ) AS available
        FROM vehicles vehicle
        LEFT JOIN module_records driver_employee ON driver_employee.id = vehicle.driver_employee_id
+       WHERE NOT $1::BOOLEAN
+          OR COALESCE(driver_employee.fields->>'location', '') = (
+            SELECT name FROM stations WHERE id = $2
+          )
+          OR vehicle.route_group = (SELECT name FROM stations WHERE id = $2)
        ORDER BY vehicle.registration`,
+      stationQueryValues,
     ),
   ]);
 
@@ -470,6 +499,47 @@ export async function loadTenantWorkspace(
     fields: row.fields,
     updatedAt: dateTime(row.updated_at),
   }));
+  const employeeRecords = moduleRecords.filter((record) => record.moduleKey === employeesModuleKey);
+  const employeeEmails = employeeRecords
+    .map((record) => record.fields.email?.trim().toLowerCase())
+    .filter((email): email is string => Boolean(email));
+  if (employeeEmails.length > 0) {
+    const accessResult = await getMasterDatabase().query<{
+      email: string;
+      role: string;
+      access_active: boolean;
+    }>(
+      `WITH employee_access AS (
+         SELECT LOWER(user_account.email) AS email, membership.role,
+                (membership.status = 'active') AS access_active,
+                membership.created_at
+         FROM tenant_memberships membership
+         JOIN platform_users user_account ON user_account.id = membership.user_id
+         WHERE membership.tenant_id = $1 AND LOWER(user_account.email) = ANY($2::TEXT[])
+         UNION ALL
+         SELECT LOWER(invitation.email), invitation.tenant_role,
+                TRUE, invitation.created_at
+         FROM platform_invitations invitation
+         WHERE invitation.tenant_id = $1 AND invitation.invitation_type = 'tenant_member'
+           AND invitation.accepted_at IS NULL AND invitation.revoked_at IS NULL
+           AND invitation.expires_at > NOW() AND LOWER(invitation.email) = ANY($2::TEXT[])
+       )
+       SELECT DISTINCT ON (email) email, role, access_active
+       FROM employee_access
+       ORDER BY email, access_active DESC, created_at DESC`,
+      [user.tenantId, employeeEmails],
+    );
+    const accessByEmail = new Map(accessResult.rows.map((access) => [access.email, access]));
+    for (const employee of employeeRecords) {
+      const email = employee.fields.email?.trim().toLowerCase();
+      const access = email ? accessByEmail.get(email) : undefined;
+      const fields = { ...employee.fields };
+      delete fields.accessStation;
+      employee.fields = access?.access_active
+        ? { ...fields, platformAccess: "true", accessRole: access.role }
+        : fields;
+    }
+  }
 
   const inventoryStockLevels: InventoryStockLevel[] = inventoryStockResult.rows.map((row) => ({
     productId: row.product_id,

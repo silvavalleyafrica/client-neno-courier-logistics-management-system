@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { FormEvent, useMemo, useState } from "react";
 import Link from "../lib/navigation";
 import {
   Activity,
@@ -285,12 +285,87 @@ export function PlatformAuditLogView({ events }: { events: PlatformAuditEvent[] 
 export function PlatformBillingView({
   plans,
   subscriptions,
+  invoices,
 }: {
-  plans: Array<{ id: string; plan_key: string; name: string; monthly_price_kes: string; limits: Record<string, unknown>; is_active: boolean }>;
-  subscriptions: Array<{ tenant_id: string; tenant_name: string; tenant_public_id: string; subscription_status: string | null; started_at: Date | null; current_period_end: Date | null; plan_name: string | null; monthly_price_kes: string | null }>;
+  plans: Array<{ id: string; plan_key: string; name: string; monthly_price_kes: string; seat_monthly_rate_kes: string; limits: Record<string, unknown>; is_active: boolean }>;
+  subscriptions: Array<{ tenant_id: string; tenant_name: string; tenant_public_id: string; subscription_status: string | null; started_at: Date | null; current_period_end: Date | null; plan_name: string | null; monthly_price_kes: string | null; active_seats: number; invited_seats: number }>;
+  invoices: Array<{ id: string; tenant_name: string; invoice_key: string; description: string; quantity: number; unit_amount_kes: string; total_amount_kes: string; paid_amount_kes: string; payment_references: string | null; period_start: Date; period_end: Date; due_at: Date; status: string }>;
 }) {
-  const activePlans = plans.filter((plan) => plan.is_active).length;
+  const [planRows, setPlanRows] = useState(plans);
+  const [invoiceRows, setInvoiceRows] = useState(invoices);
+  const [planId, setPlanId] = useState("");
+  const [planKey, setPlanKey] = useState("");
+  const [planName, setPlanName] = useState("");
+  const [planMonthly, setPlanMonthly] = useState("0");
+  const [seatRate, setSeatRate] = useState("500");
+  const [planLimits, setPlanLimits] = useState("{}");
+  const [planActive, setPlanActive] = useState(true);
+  const [paymentInvoice, setPaymentInvoice] = useState("");
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentReference, setPaymentReference] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const activePlans = planRows.filter((plan) => plan.is_active).length;
   const assignedSubscriptions = subscriptions.filter((subscription) => subscription.subscription_status !== null).length;
+  async function refreshBilling() {
+    const response = await fetch("/api/platform/admin-data/billing", { cache: "no-store" });
+    const result = await response.json() as { plans?: typeof plans; invoices?: typeof invoices; error?: string };
+    if (!response.ok) throw new Error(result.error ?? "Billing data could not be refreshed.");
+    setPlanRows(result.plans ?? []);
+    setInvoiceRows(result.invoices ?? []);
+  }
+  async function submitPlan(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true); setError(""); setMessage("");
+    try {
+      let limits: unknown;
+      try { limits = JSON.parse(planLimits); } catch { throw new Error("Plan limits must be valid JSON."); }
+      const response = await fetch("/api/platform/billing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "save_plan", id: planId || undefined, planKey, name: planName, monthlyPriceKes: Number(planMonthly), seatMonthlyRateKes: Number(seatRate), limits, active: planActive }),
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Plan could not be saved.");
+      await refreshBilling();
+      setPlanId(""); setPlanKey(""); setPlanName(""); setPlanMonthly("0"); setSeatRate("500"); setPlanLimits("{}"); setPlanActive(true);
+      setMessage("Plan saved. Existing subscriptions and invoices were preserved.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Plan could not be saved."); }
+    finally { setBusy(false); }
+  }
+  async function submitPayment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch("/api/platform/billing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "record_payment", invoiceId: paymentInvoice, amountKes: Number(paymentAmount), reference: paymentReference }),
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Payment could not be recorded.");
+      await refreshBilling();
+      setPaymentInvoice(""); setPaymentAmount(""); setPaymentReference("");
+      setMessage("Manual payment recorded in the invoice audit history.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Payment could not be recorded."); }
+    finally { setBusy(false); }
+  }
+  async function generateMonthlyInvoices() {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch("/api/platform/billing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "generate_monthly" }),
+      });
+      const result = await response.json() as { generated?: number; error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Monthly invoices could not be generated.");
+      await refreshBilling();
+      setMessage(`${result.generated ?? 0} monthly invoice(s) generated. No automatic payment was collected.`);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Monthly invoices could not be generated."); }
+    finally { setBusy(false); }
+  }
   return (
     <div className="platform-admin-content">
       <nav className="platform-breadcrumb" aria-label="Breadcrumb"><span>Platform</span><span>/</span><strong>Plans & subscriptions</strong></nav>
@@ -298,33 +373,74 @@ export function PlatformBillingView({
         <div><span className="platform-eyebrow"><CreditCard size={15} /> COMMERCIAL MANAGEMENT</span><h1>Plans & subscriptions</h1><p>Review platform plan definitions and each courier organization&apos;s current subscription record.</p></div>
       </section>
       <section className="platform-metrics" aria-label="Subscription summary">
-        <Metric label="Plan catalog" value={plans.length} detail={`${activePlans} active plans`} />
+        <Metric label="Plan catalog" value={planRows.length} detail={`${activePlans} active plans`} />
         <Metric label="Organizations assigned" value={assignedSubscriptions} detail={`of ${subscriptions.length} registered organizations`} />
         <Metric label="Trial subscriptions" value={subscriptions.filter((item) => item.subscription_status === "trial").length} detail="Current trial status" />
         <Metric label="Past due" value={subscriptions.filter((item) => item.subscription_status === "past_due").length} detail="Requires billing follow-up" />
       </section>
+      {message && <div className="platform-message platform-message-success" role="status">{message}</div>}
+      {error && <div className="platform-message platform-message-error" role="alert">{error}</div>}
       <section className="platform-panel">
-        <div className="platform-panel-heading"><div><h2>Available plans</h2><p>Configured Cargo360 plan catalog and service limits.</p></div></div>
+        <div className="platform-panel-heading"><div><h2>Available plans</h2><p>Configure plan rates and limits. Deactivate rather than delete plans to preserve subscription history.</p></div></div>
+        <form className="platform-toolbar" onSubmit={(event) => void submitPlan(event)}>
+          <label>Plan key<input required pattern="[a-z0-9][a-z0-9_-]{1,39}" value={planKey} disabled={Boolean(planId)} onChange={(event) => setPlanKey(event.target.value)} /></label>
+          <label>Plan name<input required maxLength={100} value={planName} onChange={(event) => setPlanName(event.target.value)} /></label>
+          <label>Plan price / month (KES)<input required type="number" min="0" step="0.01" value={planMonthly} onChange={(event) => setPlanMonthly(event.target.value)} /></label>
+          <label>Seat rate / month (KES)<input required type="number" min="0" step="0.01" value={seatRate} onChange={(event) => setSeatRate(event.target.value)} /></label>
+          <label>Limits (JSON)<input value={planLimits} onChange={(event) => setPlanLimits(event.target.value)} /></label>
+          <label><input type="checkbox" checked={planActive} onChange={(event) => setPlanActive(event.target.checked)} /> Active</label>
+          <button className="platform-button platform-button-primary" type="submit" disabled={busy}>{planId ? "Update plan" : "Create plan"}</button>
+          {planId && <button className="platform-button platform-button-secondary" type="button" onClick={() => { setPlanId(""); setPlanKey(""); setPlanName(""); setPlanMonthly("0"); setSeatRate("500"); setPlanLimits("{}"); setPlanActive(true); }}>Cancel edit</button>}
+        </form>
         <DataTable ariaLabel="Available plans" scrollClassName="platform-table-wrap" tableClassName="platform-table">
-            <thead><tr><th>PLAN</th><th>PLAN KEY</th><th>MONTHLY PRICE</th><th>LIMITS</th><th>STATUS</th></tr></thead>
+            <thead><tr><th>PLAN</th><th>PLAN KEY</th><th>MONTHLY PRICE</th><th>SEAT RATE</th><th>LIMITS</th><th>STATUS</th><th>ACTION</th></tr></thead>
             <tbody>
-              {plans.map((plan) => (
+              {planRows.map((plan) => (
                 <tr key={plan.id}>
                   <td><span className="platform-owner">{plan.name}</span></td>
                   <td><code>{plan.plan_key}</code></td>
                   <td>{formatMoney(plan.monthly_price_kes)} / month</td>
+                  <td>{formatMoney(plan.seat_monthly_rate_kes)} / seat</td>
                   <td><code className="platform-json-summary">{Object.keys(plan.limits ?? {}).length ? Object.entries(plan.limits).map(([key, value]) => `${key}: ${String(value)}`).join(" · ") : "No limits configured"}</code></td>
                   <td><span className={`platform-status ${plan.is_active ? "active" : "suspended"}`}><i />{plan.is_active ? "Active" : "Inactive"}</span></td>
+                  <td><button className="platform-button platform-button-secondary" type="button" onClick={() => { setPlanId(plan.id); setPlanKey(plan.plan_key); setPlanName(plan.name); setPlanMonthly(plan.monthly_price_kes); setSeatRate(plan.seat_monthly_rate_kes || "500"); setPlanLimits(JSON.stringify(plan.limits ?? {})); setPlanActive(plan.is_active); }}>Edit</button></td>
                 </tr>
               ))}
-              {plans.length === 0 && <tr><td className="platform-empty-cell" colSpan={5}><CreditCard size={20} /><strong>No plans configured</strong><span>Add plan records to the master platform database to begin subscription assignment.</span></td></tr>}
+              {planRows.length === 0 && <tr><td className="platform-empty-cell" colSpan={7}><CreditCard size={20} /><strong>No plans configured</strong><span>Create a plan to begin subscription assignment.</span></td></tr>}
             </tbody>
         </DataTable>
       </section>
       <section className="platform-panel platform-secondary-panel">
+        <div className="platform-panel-heading"><div><h2>Seat invoices</h2><p>Invited seats are billed at the configured monthly seat rate, 12 months upfront for the first year. Payments are recorded manually.</p></div>
+          <button className="platform-button platform-button-secondary" type="button" disabled={busy} onClick={() => void generateMonthlyInvoices()}>Generate monthly invoices</button>
+        </div>
+        <DataTable ariaLabel="Platform seat invoices" scrollClassName="platform-table-wrap" tableClassName="platform-table">
+          <thead><tr><th>ORGANIZATION / INVOICE</th><th>PERIOD</th><th>AMOUNT / PAID</th><th>DUE</th><th>STATUS</th><th>MANUAL PAYMENT</th></tr></thead>
+          <tbody>{invoiceRows.map((invoice) => {
+            const remaining = Math.max(0, Number(invoice.total_amount_kes) - Number(invoice.paid_amount_kes));
+            return <tr key={invoice.id}>
+              <td><strong>{invoice.tenant_name}</strong><small>{invoice.description}</small><code>{invoice.invoice_key}</code></td>
+              <td>{formatDate(invoice.period_start)} – {formatDate(invoice.period_end)}</td>
+              <td>{formatMoney(invoice.total_amount_kes)}<small>Paid {formatMoney(invoice.paid_amount_kes)} · {invoice.quantity} seat-month(s)</small>{invoice.payment_references && <small>Refs: {invoice.payment_references}</small>}</td>
+              <td>{formatDate(invoice.due_at)}</td>
+              <td><span className={`platform-status ${invoice.status}`}><i />{invoice.status}</span></td>
+              <td>{invoice.status === "due" ? paymentInvoice === invoice.id ? (
+                <form onSubmit={(event) => void submitPayment(event)}>
+                  <input aria-label="Payment amount in KES" required type="number" min="0.01" step="0.01" max={remaining} value={paymentAmount} onChange={(event) => setPaymentAmount(event.target.value)} placeholder={String(remaining)} />
+                  <input aria-label="Payment reference" required maxLength={120} value={paymentReference} onChange={(event) => setPaymentReference(event.target.value)} placeholder="Receipt/reference" />
+                  <button className="platform-button platform-button-primary" type="submit" disabled={busy}>Record payment</button>
+                </form>
+              ) : <button className="platform-button platform-button-secondary" type="button" onClick={() => { setPaymentInvoice(invoice.id); setPaymentAmount(String(remaining)); }}>Review / record</button> : "—"}</td>
+            </tr>;
+          })}
+          {invoiceRows.length === 0 && <tr><td className="platform-empty-cell" colSpan={6}><CreditCard size={20} /><strong>No seat invoices yet</strong><span>Inviting an enabled employee creates an auditable first-year invoice.</span></td></tr>}</tbody>
+        </DataTable>
+        <div className="platform-panel-footer"><span>Invoices and payment references are retained for audit. No payment gateway or automatic collection is configured.</span><span><Database size={14} /> Master database</span></div>
+      </section>
+      <section className="platform-panel platform-secondary-panel">
         <div className="platform-panel-heading"><div><h2>Organization subscriptions</h2><p>Subscription state is managed per tenant in the platform database.</p></div></div>
         <DataTable ariaLabel="Organization subscriptions" scrollClassName="platform-table-wrap" tableClassName="platform-table">
-            <thead><tr><th>ORGANIZATION</th><th>PLAN</th><th>STATUS</th><th>STARTED</th><th>PERIOD ENDS</th><th>MONTHLY PRICE</th></tr></thead>
+            <thead><tr><th>ORGANIZATION</th><th>PLAN</th><th>STATUS</th><th>SEATS</th><th>STARTED</th><th>PERIOD ENDS</th><th>MONTHLY PRICE</th></tr></thead>
             <tbody>
               {subscriptions.map((subscription) => (
                 <tr key={subscription.tenant_id}>
@@ -333,12 +449,13 @@ export function PlatformBillingView({
                   <td>{subscription.subscription_status
                     ? <span className={`platform-status ${subscription.subscription_status}`}><i />{subscription.subscription_status.replace("_", " ")}</span>
                     : <span className="platform-db-state waiting">No subscription</span>}</td>
+                  <td>{subscription.active_seats} active · {subscription.invited_seats} invited</td>
                   <td>{subscription.started_at ? formatDate(subscription.started_at) : "—"}</td>
                   <td>{subscription.current_period_end ? formatDate(subscription.current_period_end) : "—"}</td>
                   <td>{formatMoney(subscription.monthly_price_kes)}</td>
                 </tr>
               ))}
-              {subscriptions.length === 0 && <tr><td className="platform-empty-cell" colSpan={6}><Building2 size={20} /><strong>No organizations are registered</strong></td></tr>}
+              {subscriptions.length === 0 && <tr><td className="platform-empty-cell" colSpan={7}><Building2 size={20} /><strong>No organizations are registered</strong></td></tr>}
             </tbody>
         </DataTable>
         <div className="platform-panel-footer"><span>Billing records provide administrative visibility; no payment collection is configured.</span><span><Database size={14} /> Master database</span></div>

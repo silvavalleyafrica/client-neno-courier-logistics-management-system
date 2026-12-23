@@ -32,6 +32,7 @@ export type ModuleFormField = {
   required: boolean;
   type:
     | "text"
+    | "checkbox"
     | "email"
     | "tel"
     | "date"
@@ -101,6 +102,8 @@ export function getRecordFields(module: ModuleEntry): ModuleFormField[] {
       { key: "phone", label: "Phone number", required: true, type: "tel" },
       { key: "email", label: "Work email", required: true, type: "email" },
       { key: "location", label: "Work station / location", required: true, type: "station-select" },
+      { key: "platformAccess", label: "Platform access", required: false, type: "checkbox", placeholder: "Invite this employee to sign in and use Cargo360" },
+      { key: "accessRole", label: "Workspace role", required: false, type: "select", options: ["viewer", "operations", "finance", "manager", "station_agent", "rider", "driver", "admin"] },
       { key: "status", label: "Employment status", required: true, type: "select" },
       { key: "notes", label: "Notes", required: false, type: "textarea" },
     ];

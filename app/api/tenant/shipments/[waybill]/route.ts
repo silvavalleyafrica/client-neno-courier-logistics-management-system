@@ -15,6 +15,7 @@ import {
 } from "@/app/lib/tenant-api";
 import { enqueueShipmentNotice } from "@/app/lib/tenant-notifications";
 import { processTenantEmailNotifications } from "@/app/lib/notification-delivery";
+import { publishTenantNotification } from "@/app/lib/realtime";
 
 export async function PATCH(
   request: Request,
@@ -35,6 +36,10 @@ export async function PATCH(
     const detail = optionalText(body.value.detail, 1000);
     const location = optionalText(body.value.location, 160);
     const destinationStationName = optionalText(body.value.destinationStation, 120);
+    if (apiContext.stationAssignment && location
+      && location.toLowerCase() !== apiContext.stationAssignment.name.toLowerCase()) {
+      throw new TenantApiError("Station-assigned accounts can only record activity at their assigned station.", 403);
+    }
     const updated = await withTenantTransaction(apiContext.database, async (client) => {
       const result = await client.query<{
         id: string;
@@ -83,7 +88,7 @@ export async function PATCH(
         ].includes(shipment.status)) {
           throw new TenantApiError("A shipment cannot be rerouted after it reaches its destination.", 409);
         }
-        if (apiContext.user.tenantRole === "station_agent"
+        if (apiContext.stationAssignment
           && shipment.origin_station_id !== apiContext.stationAssignment?.id) {
           throw new TenantApiError("Only the origin station can reroute this shipment before arrival.", 403);
         }
@@ -187,7 +192,7 @@ export async function PATCH(
         if (shipment.status === status) {
           throw new TenantApiError(`Shipment is already ${status.toLowerCase()}.`, 409);
         }
-        if (apiContext.user.tenantRole === "station_agent") {
+        if (apiContext.stationAssignment) {
           const destinationAction = ["At pickup station", "Awaiting collection", "Delivered"].includes(status);
           if (destinationAction) {
             if (shipment.destination_station_id !== apiContext.stationAssignment?.id) {
@@ -263,18 +268,25 @@ export async function PATCH(
           apiContext.user.fullName,
         ],
       );
-      if (!destinationStationName) {
-        await enqueueShipmentNotice(client, shipment.id, status);
-      }
-      return { waybill, status, destinationStation: nextDestinationName };
+      const notification = !destinationStationName
+        ? await enqueueShipmentNotice(client, shipment.id, status)
+        : null;
+      return { waybill, status, destinationStation: nextDestinationName, notification };
     });
+    const { notification, ...response } = updated;
+    if (notification) {
+      const { stationIds, ...event } = notification;
+      for (const stationId of stationIds) {
+        publishTenantNotification({ tenantId: apiContext.user.tenantId, stationId, ...event });
+      }
+    }
 
     try {
       const emailNotifications = await processTenantEmailNotifications(apiContext.database);
-      return apiJson({ ...updated, emailNotifications });
+      return apiJson({ ...response, emailNotifications });
     } catch (error) {
       console.error("Cargo360 shipment notification dispatch failed after the shipment update committed:", error);
-      return apiJson({ ...updated, emailNotifications: { sent: 0, queued: true, reason: "dispatch_error" } });
+      return apiJson({ ...response, emailNotifications: { sent: 0, queued: true, reason: "dispatch_error" } });
     }
   } catch (error) {
     return handleApiError(error);

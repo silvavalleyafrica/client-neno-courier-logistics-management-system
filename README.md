@@ -68,3 +68,29 @@ npm run lint
 npm run build
 node --env-file=.env scripts/migrate.mjs
 ```
+# Employee seats, billing, and device presence
+
+Apply the additive master-database migration `db/migrations/master/007_employee_seats_billing_presence.sql` and tenant migration `db/migrations/tenant/006_employee_email_unique.sql` with the normal `npm run db:migrate` deployment step before enabling employee platform access. Existing plans, subscriptions, memberships, and invitations are retained. The plan seat rate defaults to KES 500 per month; super administrators can change it under Platform admin → Plans & subscriptions. An invited seat creates one auditable first-year invoice (12 months upfront). Monthly invoices after the first-year term are generated idempotently from the billing view. Payment recording is manual; no payment gateway or automatic collection is configured.
+
+Employee sign-in is email/password invitation only. A manager with organization-wide admin access can enable Platform access on an employee profile, choose an existing workspace role, and assign Headquarters / HQ (network-wide) or one station. Station-scoped membership access is enforced by server-side workspace reads and operational write APIs, including finance entries. Disabling access revokes pending invitations or membership sessions; employees without this toggle do not create billable seats.
+
+## Device-presence socket contract
+
+Authenticated browser/mobile clients may connect to `wss://<workspace-host>/api/tenant/presence/socket` (use `ws://` only in local development). The handshake uses the existing secure Cargo360 session cookie; clients must not send user IDs, tenant IDs, station IDs, passwords, bearer tokens, or session tokens in the URL or messages. Browser clients must send a same-origin `Origin`; non-browser clients must authenticate with the established session cookie. The server derives organization, user, and station scope from the validated session/membership.
+
+After connection, clients may send one metadata message:
+
+```json
+{"type":"metadata","clientKind":"mobile","deviceName":"Android handset","appVersion":"1.2.0"}
+```
+
+`clientKind` is one of `web`, `mobile`, `desktop`, or `other`; device name and app version are length-limited and sanitized. Send `{"type":"heartbeat"}` periodically (30 seconds recommended). The server also uses WebSocket ping/pong, records connect/last-seen/disconnect timestamps, revalidates the session periodically, limits concurrent connections per user, and marks stale connections offline. A successful handshake responds with `{"type":"ready","heartbeatSeconds":30}`. Presence metadata contains no credentials. Connected Devices in the tenant workspace lists only the viewer's organization (or assigned station); platform super administrators can see presence across organizations.
+
+The server sends best-effort JSON events to authenticated clients; clients cannot publish events or choose their tenant/user/station. `stationId: null` means organization-wide. Station events are delivered to that station and HQ/network-wide accounts. Payment events are additionally limited to tenant roles with finance-read access. Event payloads:
+
+```json
+{"type":"notification.created","eventId":"uuid","occurredAt":"2026-12-23T11:00:00.000Z","stationId":"uuid-or-null","notificationType":"arrival","title":"Parcel ready at Westlands","detail":"WB-123 is ready for collection.","waybill":"WB-123"}
+{"type":"payment.updated","eventId":"uuid","occurredAt":"2026-12-23T11:00:00.000Z","stationId":"uuid-or-null","paymentKind":"customer","reference":"MPESA-123","amountKes":2500,"status":"Verified","invoiceReference":""}
+```
+
+Shipment notification events are emitted after the tenant transaction commits; customer and supplier payment create/update workflows send payment alerts. Web clients refresh workspace data and show an accessible toast on receipt. Mobile clients should likewise treat these as change hints and refresh through authenticated APIs because socket delivery is not a durable queue and reconnects do not replay missed events. This contract provides notifications and payment alerts, not chat.

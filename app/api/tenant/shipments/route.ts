@@ -20,7 +20,7 @@ export async function POST(request: Request) {
 
   try {
     const input = parseShipmentInput(body.value);
-    if (context.user.tenantRole === "station_agent"
+    if (context.stationAssignment
       && input.originStation !== context.stationAssignment?.name) {
       throw new TenantApiError("Station users can only create shipments from their assigned station.", 403);
     }

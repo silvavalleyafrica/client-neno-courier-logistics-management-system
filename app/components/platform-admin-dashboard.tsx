@@ -25,10 +25,10 @@ type Organization = PlatformOrganization;
 type RegistryView = "organizations" | "onboarding";
 
 const databaseReasons: Record<NonNullable<Organization["databaseReason"]>, string> = {
-  not_configured: "Database not configured",
-  database_shared: "Database is shared with another tenant",
-  unreachable: "Database is unavailable",
-  migrations_pending: "Tenant migrations are incomplete",
+  not_configured: "Workspace setup is incomplete",
+  database_shared: "Workspace configuration needs review",
+  unreachable: "Workspace is unavailable",
+  migrations_pending: "Workspace setup is incomplete",
 };
 
 function formatDate(value: string) {
@@ -92,12 +92,9 @@ export function PlatformOrganizationRegistry({ view = "organizations" }: { view?
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tenantId: organization.id, status }),
       });
-      const result: { error?: string; databaseEnvKey?: string } = await response.json();
+      const result: { error?: string } = await response.json();
       if (!response.ok) {
-        const detail = result.databaseEnvKey
-          ? ` Configure ${result.databaseEnvKey} on the server and run npm run db:migrate before activation.`
-          : "";
-        throw new Error(`${result.error ?? "Organization could not be updated."}${detail}`);
+        throw new Error(result.error ?? "Organization could not be updated.");
       }
       setNotice(`${organization.name} ${status === "active" ? "is now active" : "has been suspended"}.`);
       await refresh();
@@ -137,11 +134,11 @@ export function PlatformOrganizationRegistry({ view = "organizations" }: { view?
       <nav className="platform-breadcrumb" aria-label="Breadcrumb"><span>Platform</span><span>/</span><strong>{isOnboarding ? "Onboarding" : "Organizations"}</strong></nav>
       <section className="platform-welcome">
         <div>
-          <span className="platform-eyebrow"><Building2 size={15} /> {isOnboarding ? "ORGANIZATION ONBOARDING" : "TENANT MANAGEMENT"}</span>
+          <span className="platform-eyebrow"><Building2 size={15} /> {isOnboarding ? "ORGANIZATION ONBOARDING" : "ORGANIZATION MANAGEMENT"}</span>
           <h1>{isOnboarding ? "Onboarding queue" : "Organizations"}</h1>
           <p>{isOnboarding
-            ? "Review new courier registrations, validate tenant database readiness, and activate eligible workspaces."
-            : "Manage every courier organization, tenant database, service status, and administrator access."}</p>
+            ? "Review new courier registrations, validate workspace readiness, and activate eligible workspaces."
+            : "Manage every courier organization, service status, and administrator access."}</p>
         </div>
         <button className="platform-button platform-button-secondary" onClick={() => void refresh()} disabled={loading}>
           <RefreshCw size={16} className={loading ? "platform-spin" : ""} /> Refresh
@@ -153,10 +150,10 @@ export function PlatformOrganizationRegistry({ view = "organizations" }: { view?
           <div>
             <h2>{isOnboarding ? "Pending organization requests" : "Organization registry"}</h2>
             <p>{isOnboarding
-              ? "Only pending onboarding requests are shown. Activation is enabled only after database migrations pass."
-              : "Each organization is isolated in its own PostgreSQL database."}</p>
+              ? "Only pending onboarding requests are shown. Activation is enabled only after workspace setup passes."
+              : "Each organization operates in an isolated workspace."}</p>
           </div>
-          <span className="platform-live-pill"><i /> {isOnboarding ? "Onboarding queue" : "Live tenant registry"}</span>
+          <span className="platform-live-pill"><i /> {isOnboarding ? "Onboarding queue" : "Live organization registry"}</span>
         </div>
         <div className="platform-toolbar">
           <label className="platform-search"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, workspace, owner..." /></label>
@@ -167,7 +164,7 @@ export function PlatformOrganizationRegistry({ view = "organizations" }: { view?
         {notice && <div className="platform-message platform-message-success" role="status"><Check size={17} />{notice}</div>}
 
         <DataTable ariaLabel="Organization registry" scrollClassName="platform-table-wrap" tableClassName="platform-table">
-            <thead><tr><th>ORGANIZATION</th><th>OWNER</th><th>DATABASE READINESS</th><th>STATUS</th><th>REGISTERED</th><th><span className="sr-only">Actions</span></th></tr></thead>
+            <thead><tr><th>ORGANIZATION</th><th>OWNER</th><th>WORKSPACE READINESS</th><th>STATUS</th><th>REGISTERED</th><th><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>
               {!loading && filteredOrganizations.map((organization) => (
                 <tr key={organization.id}>
@@ -176,17 +173,17 @@ export function PlatformOrganizationRegistry({ view = "organizations" }: { view?
                   <td>
                     <span className={`platform-db-state ${organization.databaseReady ? "ready" : "waiting"}`}>
                       {organization.databaseReady ? <Check size={14} /> : <Database size={14} />}
-                      {organization.databaseReady ? "Migrations ready" : databaseReasons[organization.databaseReason ?? "not_configured"]}
+                      {organization.databaseReady ? "Ready" : databaseReasons[organization.databaseReason ?? "not_configured"]}
                     </span>
-                    {!organization.databaseReady && <small className="platform-cell-sub">Set <code>{organization.databaseEnvKey}</code> on the server</small>}
+                    {!organization.databaseReady && <small className="platform-cell-sub">Workspace setup requires administrator attention</small>}
                   </td>
                   <td><span className={`platform-status ${organization.status}`}><i />{organization.status === "provisioning" ? "Pending" : organization.status}</span></td>
                   <td><span className="platform-date">{formatDate(organization.createdAt)}</span></td>
                   <td><div className="platform-row-actions">
-                    <button className="platform-button platform-button-secondary" disabled={organization.status !== "active" || !organization.databaseReady} onClick={() => { setAccessError(""); setAccessTarget(organization); }} title={organization.status !== "active" ? "Activate the organization before opening its workspace" : !organization.databaseReady ? "The dedicated database must be ready before access" : "Open with audited platform administrator access"}>
+                    <button className="platform-button platform-button-secondary" disabled={organization.status !== "active" || !organization.databaseReady} onClick={() => { setAccessError(""); setAccessTarget(organization); }} title={organization.status !== "active" ? "Activate the organization before opening its workspace" : !organization.databaseReady ? "Workspace setup must be complete before access" : "Open with audited platform administrator access"}>
                       <LogIn size={14} /> Open as admin
                     </button>
-                    <button className={`platform-button ${organization.status === "active" ? "platform-button-danger" : "platform-button-primary"}`} disabled={busyTenant === organization.id || (organization.status !== "active" && !organization.databaseReady)} onClick={() => void updateStatus(organization)} title={organization.status !== "active" && !organization.databaseReady ? "Configure and migrate the dedicated database before activation" : undefined}>
+                    <button className={`platform-button ${organization.status === "active" ? "platform-button-danger" : "platform-button-primary"}`} disabled={busyTenant === organization.id || (organization.status !== "active" && !organization.databaseReady)} onClick={() => void updateStatus(organization)} title={organization.status !== "active" && !organization.databaseReady ? "Complete workspace setup before activation" : undefined}>
                       {busyTenant === organization.id ? <LoaderCircle size={15} className="platform-spin" /> : organization.status === "active" ? <ShieldX size={15} /> : <ShieldCheck size={15} />}
                       {busyTenant === organization.id ? "Saving" : organization.status === "active" ? "Suspend" : "Activate"}
                     </button>
@@ -194,18 +191,18 @@ export function PlatformOrganizationRegistry({ view = "organizations" }: { view?
                 </tr>
               ))}
               {!loading && filteredOrganizations.length === 0 && <tr><td className="platform-empty-cell" colSpan={6}><CircleHelp size={20} /><strong>{isOnboarding ? "No pending requests" : "No organizations found"}</strong><span>{isOnboarding ? "New organization signups will appear here." : "Try a different search or status filter."}</span></td></tr>}
-              {loading && <tr><td className="platform-empty-cell" colSpan={6}><LoaderCircle size={21} className="platform-spin" /><strong>Loading organizations</strong><span>Checking tenant configuration and database migrations.</span></td></tr>}
+              {loading && <tr><td className="platform-empty-cell" colSpan={6}><LoaderCircle size={21} className="platform-spin" /><strong>Loading organizations</strong><span>Checking workspace readiness.</span></td></tr>}
             </tbody>
         </DataTable>
         <div className="platform-panel-footer">
           <span>Showing {filteredOrganizations.length} of {organizations.length} organizations</span>
-          <span><Database size={14} /> Tenant isolation enforced</span>
+          <span><Database size={14} /> Organization isolation enforced</span>
         </div>
       </section>
 
       {isOnboarding && <aside className="platform-provisioning-note">
         <span className="platform-provisioning-icon"><Database size={19} /></span>
-        <div><strong>Secure tenant provisioning</strong><p>Configure a dedicated database URL on the server and run <code>npm run db:migrate</code>. Database credentials are never collected in public registration.</p></div>
+        <div><strong>Secure workspace provisioning</strong><p>Organization setup is managed server-side and private configuration is never collected through public registration.</p></div>
         <Link href="/register" target="_blank" rel="noreferrer">View signup form <ExternalLink size={14} /></Link>
       </aside>}
 

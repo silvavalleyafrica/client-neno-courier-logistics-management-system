@@ -63,9 +63,7 @@ export async function PATCH(request: Request) {
     const result = await setTenantStatus(tenantId, status, authorization.user.id);
     if (!result.updated && result.reason === "database_not_ready") {
       return apiJson({
-        error: "This organization cannot be activated until its dedicated database is configured and all tenant migrations have completed.",
-        databaseEnvKey: result.databaseEnvKey,
-        databaseReason: result.databaseReason,
+        error: "This organization cannot be activated until workspace setup has completed.",
       }, 409);
     }
     if (!result.updated) return apiJson({ error: "Organization not found." }, 404);

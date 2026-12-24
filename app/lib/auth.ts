@@ -133,7 +133,7 @@ export async function isBootstrapAvailable() {
   );
 
   if (!result.rows[0]?.tenant_exists) {
-    throw new Error("The Neno Courier tenant is not initialized in the platform database.");
+    throw new Error("The Neno Courier organization workspace is not initialized.");
   }
   return Number(result.rows[0].user_count) === 0;
 }
@@ -166,7 +166,7 @@ export async function bootstrapFirstAdmin(input: {
        FOR SHARE`,
     );
     if (!tenant.rows[0]) {
-      throw new Error("The active Neno Courier tenant is missing from the platform database.");
+      throw new Error("The active Neno Courier organization configuration is unavailable.");
     }
 
     const userId = randomUUID();

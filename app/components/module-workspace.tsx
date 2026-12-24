@@ -1885,7 +1885,7 @@ export default function ModuleWorkspace({
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(href), 1000);
-    onNotify("CSV export downloaded from the tenant database.");
+    onNotify("CSV export downloaded from workspace records.");
   }
 
   async function saveRecord(event: FormEvent<HTMLFormElement>) {
@@ -3926,7 +3926,7 @@ function CashflowSummary({
           label={`${entryType} entries`}
           value={moduleEntries.length}
           unit="entries"
-          caption="Tenant finance records"
+          caption="Organization finance records"
           href="#cashflow-entry-records"
         />
         <StatCard
@@ -3956,7 +3956,7 @@ function CashflowSummary({
           <div>
             <h2>{module.title} entries</h2>
             <p>
-              Recorded {entryType.toLowerCase()} activity from tenant finance
+              Recorded {entryType.toLowerCase()} activity from organization finance
               records.
             </p>
           </div>
@@ -4468,7 +4468,7 @@ function GeneralLedgerSummary({
           label="Cashflow entries"
           value={entries.length}
           unit="entries"
-          caption="Income and expenses recorded in the tenant ledger"
+          caption="Income and expenses recorded in the organization ledger"
           href="#general-ledger-entries"
         />
         <StatCard
@@ -4607,7 +4607,7 @@ function GeneralLedgerSummary({
         </DataTable>
       </section>
       <p className="cashflow-disclaimer">
-        The tenant currently stores cashflow entries and journal drafts, but has
+        This workspace stores cashflow entries and journal drafts, but has
         no posted double-entry journal lines. Do not use this view as a trial
         balance or statutory ledger.
       </p>
@@ -5749,7 +5749,7 @@ export function descriptionFor(module: ModuleEntry) {
     "Roles & Permissions":
       "Review the role preset assigned to the signed-in user.",
     "Access Control":
-      "Access is enforced by workspace role permissions and tenant API authorization.",
+      "Access is enforced by workspace role permissions and authorization controls.",
     "Approval Policies":
       "Approval workflows are enforced by configured business rules and role permissions.",
     "Audit Logs":

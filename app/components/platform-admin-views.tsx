@@ -78,7 +78,7 @@ export function PlatformOverviewView({ summary }: { summary: Summary }) {
 
       <section className="platform-metrics" aria-label="Platform metrics">
         <OverviewMetric href="/platform-admin/organizations" icon={<Building2 size={18} />} label="Organizations" value={summary.organizations} detail={`${summary.active_organizations} active · ${summary.suspended_organizations} suspended`} />
-        <OverviewMetric href="/platform-admin/onboarding" icon={<Clock3 size={18} />} label="Awaiting onboarding" value={summary.pending_organizations} detail="Pending database review and approval" />
+        <OverviewMetric href="/platform-admin/onboarding" icon={<Clock3 size={18} />} label="Awaiting onboarding" value={summary.pending_organizations} detail="Pending readiness review and approval" />
         <OverviewMetric href="/platform-admin/billing" icon={<CreditCard size={18} />} label="Subscriptions" value={summary.active_subscriptions + summary.trial_subscriptions} detail={`${summary.active_subscriptions} active · ${summary.trial_subscriptions} trial`} />
         <OverviewMetric href="/platform-admin/users" icon={<Users size={18} />} label="Platform operators" value={summary.platform_users} detail={`${summary.tenant_users} organization accounts`} />
       </section>
@@ -102,11 +102,11 @@ export function PlatformOverviewView({ summary }: { summary: Summary }) {
         </article>
         <article className="platform-health-card">
           <span className="platform-health-icon"><Database size={19} /></span>
-          <span className="platform-eyebrow">TENANT ISOLATION</span>
-          <h2>Dedicated workspace databases</h2>
-          <p>Every active organization is routed to its own configured database. Readiness is checked before activation or platform-admin access.</p>
-          <div className="platform-health-stat"><Check size={15} /><strong>{summary.active_organizations} active tenant{summary.active_organizations === 1 ? "" : "s"}</strong></div>
-          <Link className="platform-button platform-button-secondary" href="/platform-admin/organizations">Review database readiness <ArrowRight size={14} /></Link>
+          <span className="platform-eyebrow">WORKSPACE ISOLATION</span>
+          <h2>Secure workspace isolation</h2>
+          <p>Every active organization operates in an isolated workspace. Readiness is checked before activation or platform-administrator access.</p>
+          <div className="platform-health-stat"><Check size={15} /><strong>{summary.active_organizations} active organization{summary.active_organizations === 1 ? "" : "s"}</strong></div>
+          <Link className="platform-button platform-button-secondary" href="/platform-admin/organizations">Review workspace readiness <ArrowRight size={14} /></Link>
         </article>
       </section>
     </div>
@@ -198,11 +198,11 @@ export function PlatformAuditLogView({ events }: { events: PlatformAuditEvent[] 
     <div className="platform-admin-content">
       <nav className="platform-breadcrumb" aria-label="Breadcrumb"><span>Platform</span><span>/</span><strong>Audit log</strong></nav>
       <section className="platform-welcome">
-        <div><span className="platform-eyebrow"><ShieldCheck size={15} /> SECURITY & COMPLIANCE</span><h1>Platform audit log</h1><p>Review administrative access and organization lifecycle events recorded in the master database.</p></div>
+        <div><span className="platform-eyebrow"><ShieldCheck size={15} /> SECURITY & COMPLIANCE</span><h1>Platform audit log</h1><p>Review administrative access and organization lifecycle events.</p></div>
         <span className="platform-live-pill"><i /> Latest {events.length} events</span>
       </section>
       <section className="platform-panel platform-audit-panel">
-        <div className="platform-panel-heading"><div><h2>Administrative activity</h2><p>Newest events first · Audit records are retained in the platform database.</p></div></div>
+        <div className="platform-panel-heading"><div><h2>Administrative activity</h2><p>Newest events first · Audit records are retained for review.</p></div></div>
         <DataTable
           ariaLabel="Platform audit events"
           scrollClassName="platform-table-wrap"
@@ -276,7 +276,7 @@ export function PlatformAuditLogView({ events }: { events: PlatformAuditEvent[] 
               {filteredEvents.length === 0 && <tr><td className="platform-empty-cell" colSpan={6}><Activity size={20} /><strong>{events.length === 0 ? "No audit events yet" : "No matching audit events"}</strong><span>{events.length === 0 ? "Platform actions will be listed here." : "Try another search or event type."}</span></td></tr>}
             </tbody>
         </DataTable>
-        <div className="platform-panel-footer"><span>Events are ordered newest first</span><span><ShieldCheck size={14} /> Master database audit trail</span></div>
+        <div className="platform-panel-footer"><span>Events are ordered newest first</span><span><ShieldCheck size={14} /> Platform audit trail</span></div>
       </section>
     </div>
   );
@@ -435,10 +435,10 @@ export function PlatformBillingView({
           })}
           {invoiceRows.length === 0 && <tr><td className="platform-empty-cell" colSpan={6}><CreditCard size={20} /><strong>No seat invoices yet</strong><span>Inviting an enabled employee creates an auditable first-year invoice.</span></td></tr>}</tbody>
         </DataTable>
-        <div className="platform-panel-footer"><span>Invoices and payment references are retained for audit. No payment gateway or automatic collection is configured.</span><span><Database size={14} /> Master database</span></div>
+        <div className="platform-panel-footer"><span>Invoices and payment references are retained for audit. No payment gateway or automatic collection is configured.</span><span><Database size={14} /> Platform records</span></div>
       </section>
       <section className="platform-panel platform-secondary-panel">
-        <div className="platform-panel-heading"><div><h2>Organization subscriptions</h2><p>Subscription state is managed per tenant in the platform database.</p></div></div>
+        <div className="platform-panel-heading"><div><h2>Organization subscriptions</h2><p>Subscription state is managed per organization.</p></div></div>
         <DataTable ariaLabel="Organization subscriptions" scrollClassName="platform-table-wrap" tableClassName="platform-table">
             <thead><tr><th>ORGANIZATION</th><th>PLAN</th><th>STATUS</th><th>SEATS</th><th>STARTED</th><th>PERIOD ENDS</th><th>MONTHLY PRICE</th></tr></thead>
             <tbody>
@@ -458,7 +458,7 @@ export function PlatformBillingView({
               {subscriptions.length === 0 && <tr><td className="platform-empty-cell" colSpan={7}><Building2 size={20} /><strong>No organizations are registered</strong></td></tr>}
             </tbody>
         </DataTable>
-        <div className="platform-panel-footer"><span>Billing records provide administrative visibility; no payment collection is configured.</span><span><Database size={14} /> Master database</span></div>
+        <div className="platform-panel-footer"><span>Billing records provide administrative visibility; no payment collection is configured.</span><span><Database size={14} /> Billing records</span></div>
       </section>
     </div>
   );
@@ -543,11 +543,11 @@ export function PlatformSettingsView({
     <div className="platform-admin-content">
       <nav className="platform-breadcrumb" aria-label="Breadcrumb"><span>Platform</span><span>/</span><strong>Platform settings</strong></nav>
       <section className="platform-welcome">
-        <div><span className="platform-eyebrow"><Database size={15} /> PLATFORM CONFIGURATION</span><h1>Platform settings</h1><p>Inspect shared Cargo360 settings and tenant provisioning requirements.</p></div>
+        <div><span className="platform-eyebrow"><Database size={15} /> PLATFORM CONFIGURATION</span><h1>Platform settings</h1><p>Inspect shared Cargo360 settings and workspace readiness requirements.</p></div>
       </section>
       <section className="platform-settings-grid">
         <article className="platform-panel">
-          <div className="platform-panel-heading"><div><h2>Shared platform settings</h2><p>Settings are stored in the platform master database.</p></div></div>
+          <div className="platform-panel-heading"><div><h2>Shared platform settings</h2><p>Platform-wide operational settings.</p></div></div>
           <div className="platform-settings-list">
             {settings.map((setting) => (
               <div className="platform-setting-row" key={setting.setting_key}>
@@ -559,18 +559,18 @@ export function PlatformSettingsView({
           </div>
         </article>
         <article className="platform-panel">
-          <div className="platform-panel-heading"><div><h2>Tenant provisioning</h2><p>Database connection strings are server-managed and must never be collected from public forms.</p></div></div>
+          <div className="platform-panel-heading"><div><h2>Workspace provisioning</h2><p>Organization workspace configuration is managed securely by the platform service.</p></div></div>
           <div className="platform-config-checklist">
-            <div><Check size={16} /><span><strong>Master database</strong><small>Platform users, tenants, subscriptions and audit events</small></span></div>
-            <div><Check size={16} /><span><strong>Dedicated tenant database</strong><small>Required for every organization before activation</small></span></div>
-            <div><Check size={16} /><span><strong>Migration readiness check</strong><small>Workspace access stays disabled until migrations are verified</small></span></div>
+            <div><Check size={16} /><span><strong>Platform records</strong><small>Platform users, organizations, subscriptions and audit events</small></span></div>
+            <div><Check size={16} /><span><strong>Dedicated organization workspace</strong><small>Required for every organization before activation</small></span></div>
+            <div><Check size={16} /><span><strong>Readiness check</strong><small>Workspace access stays disabled until setup is verified</small></span></div>
           </div>
           <Link className="platform-button platform-button-secondary" href="/platform-admin/organizations">Review organization readiness <ArrowRight size={14} /></Link>
         </article>
       </section>
       <aside className="platform-provisioning-note">
         <span className="platform-provisioning-icon"><AlertTriangle size={19} /></span>
-        <div><strong>Protect server configuration</strong><p>Configure database URLs and secrets in the deployment environment. Do not store credentials in platform settings or expose them through the admin interface.</p></div>
+        <div><strong>Protect server configuration</strong><p>Server credentials and private configuration must remain outside public forms and platform interfaces.</p></div>
       </aside>
     </div>
   );

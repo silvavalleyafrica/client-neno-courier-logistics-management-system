@@ -2005,7 +2005,7 @@ export default function NenoApp({
     status: Station["status"],
   ) {
     if (!station.id) {
-      setToast("This station does not have a database identifier.");
+      setToast("This station does not have a valid system identifier.");
       return;
     }
     try {
@@ -2116,7 +2116,7 @@ export default function NenoApp({
   function exportAnalytics() {
     downloadJson("neno-analytics.json", {
       generatedAt: new Date().toISOString(),
-      source: `${user.tenantName} tenant database`,
+      source: `${user.tenantName} workspace`,
       shipmentCount: shipments.length,
       deliveryCount: shipments.filter(
         (shipment) => shipment.status === "Delivered",
@@ -2343,8 +2343,7 @@ export default function NenoApp({
             <p className="eyebrow">{formatKenyanDate()}</p>
             <h1>Operations overview</h1>
             <p className="page-intro">
-              A live summary of shipment and finance records in the tenant
-              database.
+              A live summary of shipment and finance records in this workspace.
             </p>
           </div>
           <div className="welcome-actions">
@@ -3678,7 +3677,7 @@ export default function NenoApp({
             <div>
               <span>Total shipments</span>
               <strong>{shipmentMetrics.total}</strong>
-              <small>Tenant database</small>
+              <small>Workspace records</small>
             </div>
             <div>
               <span>Delivered shipments</span>
@@ -3921,9 +3920,8 @@ export default function NenoApp({
             </div>
           </div>
           <p className="cashflow-disclaimer">
-            Financial entries are stored in the tenant database. Manually
-            recorded shipment payments have not been independently verified by a
-            payment provider.
+            Financial entries are managed by this workspace. Manually recorded
+            shipment payments have not been independently verified by a payment provider.
           </p>
         </section>
       </>
@@ -4035,7 +4033,7 @@ export default function NenoApp({
             <strong>Role access is managed by the organization</strong>
             <span>
               This page is read-only. Organization administrators can edit per-resource access
-              from an employee profile; tenant APIs enforce every permitted action.
+              from an employee profile; authorization controls enforce every permitted action.
             </span>
           </div>
         </div>
@@ -4227,11 +4225,11 @@ export default function NenoApp({
                     <Building2 size={18} />
                   </span>
                   <div>
-                    <strong>Workspace data is tenant-backed</strong>
+                    <strong>Workspace data is securely managed</strong>
                     <p>
                       Shipment, station, finance and operational records are
-                      stored in the {user.tenantName} tenant database. Regional
-                      preferences and panel layout stay in this browser.
+                      managed securely for {user.tenantName}. Regional preferences
+                      and panel layout stay in this browser.
                     </p>
                   </div>
                 </div>
@@ -5673,7 +5671,7 @@ export default function NenoApp({
           titleId="cashflow-entry-title"
           eyebrow="FINANCE · KES"
           title={`Record ${cashflowType.toLowerCase()}`}
-          description="Save an income or expense entry to the tenant ledger."
+          description="Save an income or expense entry to the organization ledger."
           onClose={() => setModal(null)}
           closeLabel="Close cashflow form"
           footer={

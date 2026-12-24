@@ -4,7 +4,13 @@ import { TenantApiError, requiredText } from "./tenant-api";
 
 export function employeeContactFields(fields: Record<string, string>) {
   const email = requiredText(fields.email, "Work email", 254).toLowerCase();
-  const phone = requiredText(fields.phone, "Phone number", 40);
+  const phone = fields.phone?.trim() ?? "";
+  if (!phone && fields.platformAccess === "true") {
+    throw new TenantApiError("Phone number is required.");
+  }
+  if (phone.length > 40) {
+    throw new TenantApiError("Phone number cannot exceed 40 characters.");
+  }
   const jobTitle = requiredText(fields.jobTitle, "Job title", 120);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new TenantApiError("Enter a valid work email address.");

@@ -69,8 +69,8 @@ import {
   slugForModule,
 } from "../data/module-catalog";
 import {
+  hasTenantModulePermission,
   isStationLevelUser,
-  tenantResourceActionsForScope,
 } from "../lib/tenant-permissions";
 import { ModuleRecord, type InventoryStockLevel } from "../data/module-records";
 import { parseCsv } from "../data/csv";
@@ -191,6 +191,7 @@ function downloadJson(filename: string, value: unknown) {
 type WorkspaceData = {
   shipments: Shipment[];
   stations: Station[];
+  destinationStations: Pick<Station, "name" | "status">[];
   notices: Notice[];
   moduleRecords: ModuleRecord[];
   inventoryStockLevels: InventoryStockLevel[];
@@ -549,6 +550,9 @@ export default function NenoApp({
   const [stations, setStations] = useState<Station[]>(
     () => initialWorkspaceData?.stations ?? [],
   );
+  const [destinationStations, setDestinationStations] = useState<
+    WorkspaceData["destinationStations"]
+  >(() => initialWorkspaceData?.destinationStations ?? []);
   const [currentStation, setCurrentStation] = useState<
     WorkspaceData["currentStation"]
   >(() => initialWorkspaceData?.currentStation ?? null);
@@ -598,6 +602,11 @@ export default function NenoApp({
   const canManageTenantAccess = isSuperAdmin
     || user.tenantRole === "tenant_owner"
     || (user.tenantRole === "admin" && user.stationScope !== "station" && !user.stationId);
+  const workspaceScopeLabel = isStationLevelUser(user)
+    ? currentStation
+      ? `Station · ${currentStation.name}`
+      : "Station access"
+    : "Headquarters";
   const [expandedGroup, setExpandedGroup] = useState(
     () =>
       initialGroupKey ??
@@ -697,6 +706,7 @@ export default function NenoApp({
   const hydrateWorkspace = useCallback((data: WorkspaceData) => {
     setShipments(data.shipments);
     setStations(data.stations);
+    setDestinationStations(data.destinationStations);
     setCurrentStation(data.currentStation);
     setStationAssignmentError(data.stationAssignmentError);
     setVehicles(data.vehicles);
@@ -1267,23 +1277,9 @@ export default function NenoApp({
       : 0;
   const hasModulePermission = (title: string, action: "view" | "create" | "update" | "delete") => {
     const module = moduleByTitle.get(title);
-    if (!module) return false;
-    if (isSuperAdmin) return true;
-    const stationLevel = isStationLevelUser(user);
-    if (stationLevel && !tenantResourceActionsForScope(module.key, true).includes(action)) {
-      return false;
-    }
-    if (user.tenantRole === "admin" && stationLevel) return true;
-    if (user.tenantRole === "tenant_owner" || (user.tenantRole === "admin" && !stationLevel)) {
-      return true;
-    }
-    if (user.permissionMap !== null) {
-      return user.permissionMap[module.key]?.includes(action) ?? false;
-    }
-    const roleGroups = action === "view"
-      ? defaultRolePermissions[activeRole] ?? []
-      : defaultRoleWritePermissions[activeRole] ?? [];
-    return roleGroups.includes(module.groupKey);
+    return module
+      ? hasTenantModulePermission(user, module.key, action)
+      : false;
   };
   const hasModuleAction = (title: string, actions: readonly ("create" | "update" | "delete")[]) =>
     actions.some((action) => hasModulePermission(title, action));
@@ -3183,6 +3179,31 @@ export default function NenoApp({
   }
 
   function renderTracking() {
+    const trackingStatuses = new Set(
+      trackingResult
+        ? [trackingResult.status, ...trackingResult.events.map((event) => event.status)]
+        : [],
+    );
+    const transitReached = [
+      "Dispatched",
+      "In transit",
+      "Arrived at destination station",
+      "Awaiting collection",
+      "At pickup station",
+      "Out for delivery",
+      "Delivery attempted",
+      "Delivered",
+    ].some((status) => trackingStatuses.has(status));
+    const stationReached = [
+      "Arrived at destination station",
+      "Awaiting collection",
+      "At pickup station",
+      "Out for delivery",
+      "Delivery attempted",
+      "Delivered",
+    ].some((status) => trackingStatuses.has(status));
+    const deliveryCompleted = trackingStatuses.has("Delivered");
+
     return (
       <>
         <div className="tracking-hero">
@@ -3286,32 +3307,22 @@ export default function NenoApp({
                     Booked
                   </span>
                   <span
-                    className={
-                      trackingResult.status !== "Processing" ? "completed" : ""
-                    }
+                    className={transitReached ? "completed" : ""}
                   >
                     <i>
-                      {trackingResult.status === "Processing" ? (
-                        "2"
-                      ) : (
+                      {transitReached ? (
                         <Check size={12} />
+                      ) : (
+                        "2"
                       )}
                     </i>
                     In transit
                   </span>
                   <span
-                    className={
-                      ["At pickup station", "Delivered"].includes(
-                        trackingResult.status,
-                      )
-                        ? "completed"
-                        : ""
-                    }
+                    className={stationReached ? "completed" : ""}
                   >
                     <i>
-                      {["At pickup station", "Delivered"].includes(
-                        trackingResult.status,
-                      ) ? (
+                      {stationReached ? (
                         <Check size={12} />
                       ) : (
                         "3"
@@ -3320,12 +3331,10 @@ export default function NenoApp({
                     At station
                   </span>
                   <span
-                    className={
-                      trackingResult.status === "Delivered" ? "completed" : ""
-                    }
+                    className={deliveryCompleted ? "completed" : ""}
                   >
                     <i>
-                      {trackingResult.status === "Delivered" ? (
+                      {deliveryCompleted ? (
                         <Check size={12} />
                       ) : (
                         "4"
@@ -3338,11 +3347,11 @@ export default function NenoApp({
                   <i
                     style={{
                       width:
-                        trackingResult.status === "Delivered"
+                        deliveryCompleted
                           ? "100%"
-                          : trackingResult.status === "At pickup station"
+                          : stationReached
                             ? "68%"
-                            : trackingResult.status === "In transit"
+                            : transitReached
                               ? "36%"
                               : "8%",
                     }}
@@ -4945,7 +4954,7 @@ export default function NenoApp({
         {renderPage()}
         {modal === "shipment" && (
           <ShipmentCreateModal
-            stations={stations}
+            stations={destinationStations}
             isSubmitting={isShipmentSubmitting}
             fixedOriginStation={isStationScoped ? currentStation?.name : undefined}
             stationAssignmentRequired={isStationScoped && !currentStation}
@@ -5159,7 +5168,7 @@ export default function NenoApp({
                 />
                 <span>
                   <strong>{user.tenantName}</strong>
-                  <small>Business workspace</small>
+                  <small>{workspaceScopeLabel}</small>
                 </span>
                 <ChevronDown size={15} />
               </button>
@@ -5181,7 +5190,7 @@ export default function NenoApp({
                     />
                     <span>
                       <strong>{user.tenantName}</strong>
-                      <small>Current workspace</small>
+                      <small>{workspaceScopeLabel}</small>
                     </span>
                     <Check size={16} />
                   </button>
@@ -5652,7 +5661,7 @@ export default function NenoApp({
       </main>
       {modal === "shipment" && (
         <ShipmentCreateModal
-          stations={stations}
+          stations={destinationStations}
           isSubmitting={isShipmentSubmitting}
           fixedOriginStation={isStationScoped ? currentStation?.name : undefined}
           stationAssignmentRequired={isStationScoped && !currentStation}

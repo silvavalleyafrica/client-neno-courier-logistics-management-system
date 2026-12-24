@@ -21,6 +21,10 @@ import {
 } from "lucide-react";
 import type { AuthenticatedUser } from "./lib/auth";
 import { modules, moduleByKey } from "./data/module-catalog";
+import {
+  firstAccessibleTenantModule,
+  hasTenantModulePermission,
+} from "./lib/tenant-permissions";
 import Link from "./lib/navigation";
 import { AuthActionForm, LoginForm, OrganizationSignupForm, SetupAdminForm } from "./components/auth-forms";
 import {
@@ -424,7 +428,7 @@ function OrganizationLoginRoute() {
   if (organization !== tenant.publicId) return <Navigate to={`/${tenant.publicId}/login`} replace />;
   const user = session?.user;
   if (user?.tenantPublicId === tenant.publicId && user.tenantStatus === "active" && user.membershipStatus === "active") {
-    return <Navigate to={`/${tenant.publicId}/${user.tenantRole === "driver" ? "driver-portal" : "business-intelligence"}`} replace />;
+    return <Navigate to={`/${tenant.publicId}`} replace />;
   }
   if (user) return <Navigate to="/access" replace />;
   const pending = tenant.status === "provisioning";
@@ -483,7 +487,12 @@ function OrganizationRoute() {
   if (!tenant) return <NotFoundPage />;
   if (organization !== tenant.publicId) return <Navigate to={`/${tenant.publicId}`} replace />;
   if (session?.user?.tenantPublicId === tenant.publicId && tenant.status === "active") {
-    const landingPage = session.user.tenantRole === "driver" ? "driver-portal" : "business-intelligence";
+    const primaryPage = session.user.tenantRole === "driver" ? "driver-portal" : "business-intelligence";
+    const primaryModule = moduleByKey.get(primaryPage);
+    const landingPage = primaryModule
+      && hasTenantModulePermission(session.user, primaryModule.key, "view")
+      ? primaryPage
+      : firstAccessibleTenantModule(session.user)?.key ?? primaryPage;
     return <Navigate to={`/${tenant.publicId}/${landingPage}`} replace />;
   }
   if (session?.user) return <Navigate to="/access" replace />;

@@ -1,6 +1,10 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { getMasterDatabase } from "./database";
-import { hashPassword } from "./auth";
+import {
+  createSessionForUser,
+  hashPassword,
+  setUserSessionCookie,
+} from "./auth";
 
 const invitationLifetimeDays = 7;
 
@@ -368,6 +372,7 @@ export async function acceptInvitation(input: {
   password?: string;
 }) {
   const client = await getMasterDatabase().connect();
+  let newUserSession: { token: string; expiresAt: Date } | null = null;
   try {
     await client.query("BEGIN");
     const invitationResult = await client.query<{
@@ -424,6 +429,7 @@ export async function acceptInvitation(input: {
     );
     let userId = existingResult.rows[0]?.id;
     const existingUser = existingResult.rows[0];
+    const isNewUser = !existingUser;
     if (existingUser?.status === "suspended") {
       await client.query("ROLLBACK");
       return { accepted: false as const, reason: "account_suspended" as const };
@@ -451,6 +457,20 @@ export async function acceptInvitation(input: {
          VALUES ($1, $2, $3, $4, $5, 'active')`,
         [userId, invitation.email, invitation.full_name, passwordHash, invitation.system_role],
       );
+      if (!invitation.tenant_id) {
+        const defaultTenant = await client.query<{ id: string }>(
+          `SELECT id FROM tenants
+           WHERE slug = 'neno-courier' AND status = 'active'
+           FOR SHARE`,
+        );
+        if (!defaultTenant.rows[0]) {
+          await client.query("ROLLBACK");
+          return { accepted: false as const, reason: "session_unavailable" as const };
+        }
+        newUserSession = await createSessionForUser(client, userId, defaultTenant.rows[0].id);
+      } else {
+        newUserSession = await createSessionForUser(client, userId, invitation.tenant_id);
+      }
     } else if (invitation.invitation_type === "platform_support") {
       await client.query(
         `UPDATE platform_users SET system_role = 'platform_support', updated_at = NOW()
@@ -494,11 +514,12 @@ export async function acceptInvitation(input: {
     await client.query(
       `INSERT INTO platform_audit_events
          (id, actor_user_id, tenant_id, event_type, entity_type, entity_id, details)
-       VALUES ($1, $2, $3, 'platform.invitation.accepted', 'platform_user', $2, $4::JSONB)`,
+       VALUES ($1, $2, $3, 'platform.invitation.accepted', 'platform_user', $4, $5::JSONB)`,
       [
         randomUUID(),
         userId,
         invitation.tenant_id,
+        userId,
         JSON.stringify({
           invitationId: invitation.id,
           tenantRole: invitation.tenant_role,
@@ -509,10 +530,12 @@ export async function acceptInvitation(input: {
       ],
     );
     await client.query("COMMIT");
+    if (newUserSession) await setUserSessionCookie(newUserSession);
     return {
       accepted: true as const,
+      authenticated: Boolean(newUserSession),
       redirectTo: invitation.invitation_type === "tenant_member" && tenantPublicId
-        ? `/${tenantPublicId}/login`
+        ? (isNewUser ? `/${tenantPublicId}` : `/${tenantPublicId}/login`)
         : "/access",
     };
   } catch (error) {

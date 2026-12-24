@@ -13,7 +13,12 @@ async function postJson(url: string, method: "POST" | "PATCH", body: unknown) {
     body: JSON.stringify(body),
     cache: "no-store",
   });
-  const result = await response.json() as { error?: string; message?: string; redirectTo?: string };
+  const result = await response.json() as {
+    error?: string;
+    message?: string;
+    redirectTo?: string;
+    authenticated?: boolean;
+  };
   if (!response.ok) throw new Error(result.error ?? "The request could not be completed.");
   return result;
 }
@@ -125,7 +130,11 @@ export function InvitationAcceptanceForm({
           confirmPassword: form.get("confirmPassword"),
         }),
       });
-      router.push(result.redirectTo ?? "/login");
+      if (result.authenticated) {
+        window.location.assign(result.redirectTo ?? "/access");
+      } else {
+        router.push(result.redirectTo ?? "/login");
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Invitation could not be accepted.");
     } finally {

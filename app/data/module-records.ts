@@ -99,7 +99,7 @@ export function getRecordFields(module: ModuleEntry): ModuleFormField[] {
       { key: "reference", label: "Employee number", required: false, type: "text" },
       { key: "jobTitle", label: "Job title", required: true, type: "position-select" },
       { key: "department", label: "Department", required: true, type: "department-select" },
-      { key: "phone", label: "Phone number", required: true, type: "tel" },
+      { key: "phone", label: "Phone number", required: false, type: "tel" },
       { key: "email", label: "Work email", required: true, type: "email" },
       { key: "location", label: "Work station / location", required: true, type: "station-select" },
       { key: "platformAccess", label: "Platform access", required: false, type: "checkbox", placeholder: "Invite this employee to sign in and use Cargo360" },

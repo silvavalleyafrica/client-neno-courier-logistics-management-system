@@ -1943,14 +1943,21 @@ export default function ModuleWorkspace({
           (code) => code === String(values.phoneCountry ?? "KE"),
         );
         const phone = String(values.phone ?? "").trim();
-        const parsedPhone = country
-          ? parsePhoneNumberFromString(phone, country)
-          : undefined;
-        if (!parsedPhone?.isValid()) {
+        if (phone) {
+          const parsedPhone = country
+            ? parsePhoneNumberFromString(phone, country)
+            : undefined;
+          if (!parsedPhone?.isValid()) {
+            setFormError("Enter a valid phone number for the selected country.");
+            return;
+          }
+          recordValues.phone = parsedPhone.number;
+        } else if (String(values.platformAccess ?? "") === "true") {
           setFormError("Enter a valid phone number for the selected country.");
           return;
+        } else {
+          delete recordValues.phone;
         }
-        recordValues.phone = parsedPhone.number;
       }
       if (isJournal) {
         recordValues.debit = String(debit);
@@ -6187,6 +6194,16 @@ function RecordForm({
       relationshipOptions(field, String(record?.fields[field.key] ?? ""))
         .length === 0,
   );
+  const formErrorRef = useRef<HTMLDivElement | null>(null);
+  const missingRequiredOptionsRef = useRef<HTMLParagraphElement | null>(null);
+  useEffect(() => {
+    const message = error
+      ? formErrorRef.current
+      : missingRequiredOptions.length > 0
+        ? missingRequiredOptionsRef.current
+        : null;
+    message?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [error, missingRequiredOptions.length]);
 
   return (
     <ModalShell
@@ -6432,12 +6449,14 @@ function RecordForm({
                           ));
                         }}
                         required={platformAccessEnabled}
-                        options={(field.options ?? []).map((role) => ({
-                          value: role,
-                          label: role === "admin"
-                            ? (atHeadquarters ? "Organization Admin" : "Station Admin")
-                            : role.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
-                        }))}
+                        options={(field.options ?? [])
+                          .filter((role) => role !== "super_admin")
+                          .map((role) => ({
+                            value: role,
+                            label: role === "admin"
+                              ? (atHeadquarters ? "Organization Admin" : "Station Admin")
+                              : role.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
+                          }))}
                       />
                       {selectedRole === "admin" && platformAccessEnabled && (
                         <p className="form-field-hint">
@@ -6579,7 +6598,11 @@ function RecordForm({
             })}
           </div>
           {missingRequiredOptions.length > 0 && (
-            <p className="form-message form-message-error" role="status">
+            <p
+              className="form-message form-message-error"
+              ref={missingRequiredOptionsRef}
+              role="status"
+            >
               Add the required linked records before saving:{" "}
               {Array.from(
                 new Set(missingRequiredOptions.map((field) => field.label)),
@@ -6588,7 +6611,7 @@ function RecordForm({
             </p>
           )}
           {error && (
-            <div className="form-error" role="alert">
+            <div className="form-error" ref={formErrorRef} role="alert" tabIndex={-1}>
               {error}
             </div>
           )}
@@ -6625,9 +6648,56 @@ function RecordForm({
               moduleGroups.map((group) => {
                 const groupModules = matchingPermissionResources.filter((item) => item.groupKey === group.key);
                 if (groupModules.length === 0) return null;
+                const totalActions = groupModules.reduce(
+                  (count, resource) => count + resource.actions.length,
+                  0,
+                );
+                const selectedActions = groupModules.reduce(
+                  (count, resource) => count + resource.actions.filter(
+                    (action) => employeePermissions[resource.key]?.includes(action),
+                  ).length,
+                  0,
+                );
+                const allActionsSelected = totalActions > 0 && selectedActions === totalActions;
+                const someActionsSelected = selectedActions > 0 && !allActionsSelected;
                 return (
                   <details key={group.key} open={permissionSearchTerm ? true : undefined}>
-                    <summary>{group.title}</summary>
+                    <summary>
+                      <span>{group.title}</span>
+                      <span className="employee-resource-group-count">
+                        {selectedActions}/{totalActions} actions
+                      </span>
+                    </summary>
+                    <div className="employee-resource-group-controls">
+                      <label className="employee-resource-bulk-select">
+                        <input
+                          aria-label={`Select all permissions in ${group.title}`}
+                          checked={allActionsSelected}
+                          onChange={(event) => {
+                            const selectGroup = event.target.checked;
+                            setEmployeePermissions((current) => {
+                              const next = { ...current };
+                              for (const resource of groupModules) {
+                                if (selectGroup) next[resource.key] = [...resource.actions];
+                                else delete next[resource.key];
+                              }
+                              return next;
+                            });
+                          }}
+                          ref={(input) => {
+                            if (input) input.indeterminate = someActionsSelected;
+                          }}
+                          type="checkbox"
+                        />
+                        <span>
+                          Select all {permissionSearchTerm ? "matching " : ""}
+                          permissions in {group.title}
+                        </span>
+                      </label>
+                      <span className="employee-resource-group-count" aria-live="polite">
+                        {selectedActions} of {totalActions} actions selected
+                      </span>
+                    </div>
                     <div className="employee-resource-permission-list">
                       {groupModules.map((resource) => (
                         <fieldset key={resource.key}>

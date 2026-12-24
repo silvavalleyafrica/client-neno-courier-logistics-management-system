@@ -12659,6 +12659,37 @@ body {
   font-size: 12px;
   font-weight: 650;
 }
+.employee-resource-group-count {
+  color: #718198;
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.employee-resource-permissions summary .employee-resource-group-count {
+  float: right;
+  margin-left: 12px;
+}
+.employee-resource-group-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0 0;
+}
+.employee-resource-bulk-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #526178;
+  cursor: pointer;
+  font-size: 11px;
+}
+.employee-resource-bulk-select input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
 .employee-resource-permission-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));

@@ -60,10 +60,16 @@ export async function POST(
           ? "This account is suspended. Contact a Cargo360 administrator."
           : result.reason === "account_role_conflict"
             ? "This invitation conflicts with the account's existing role. Contact an administrator."
+            : result.reason === "session_unavailable"
+              ? "Cargo360 is not ready to activate this account. Contact an administrator."
             : "Invitation is invalid, expired, or already used.";
       return apiJson({ error }, 400);
     }
-    return apiJson({ success: true, redirectTo: result.redirectTo });
+    return apiJson({
+      success: true,
+      authenticated: result.authenticated,
+      redirectTo: result.redirectTo,
+    });
   } catch (error) {
     console.error("Cargo360 invitation could not be accepted:", error instanceof Error ? error.message : "Unknown error");
     return apiJson({ error: "Invitation could not be accepted. Please try again." }, 500);

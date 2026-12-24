@@ -1,4 +1,11 @@
-import { moduleByTitle, modules } from "@/app/data/module-catalog";
+import {
+  defaultRolePermissions,
+  defaultRoleWritePermissions,
+  moduleByKey,
+  moduleByTitle,
+  moduleGroups,
+  modules,
+} from "@/app/data/module-catalog";
 import type { AuthenticatedUser } from "./auth";
 
 export const tenantActions = ["view", "create", "update", "delete"] as const;
@@ -111,6 +118,59 @@ export function isStationLevelUser(user: AuthenticatedUser) {
   return user.stationScope === "station"
     || Boolean(user.stationId)
     || (user.tenantRole === "station_agent" && user.stationScope !== "headquarters");
+}
+
+export function hasTenantModulePermission(
+  user: AuthenticatedUser,
+  moduleKey: string,
+  action: TenantAction,
+) {
+  const module = moduleByKey.get(moduleKey);
+  if (!module) return false;
+  if (user.systemRole === "super_admin") return true;
+
+  const stationLevel = isStationLevelUser(user);
+  if (stationLevel && !tenantResourceActionsForScope(module.key, true).includes(action)) {
+    return false;
+  }
+  if (user.tenantRole === "admin" && stationLevel) return true;
+  if (isOrganizationAdministrator(user)) return true;
+  if (user.permissionMap !== null) {
+    return user.permissionMap[module.key]?.includes(action) ?? false;
+  }
+
+  const role = user.tenantRole === "manager"
+    ? "Operations Manager"
+    : user.tenantRole === "operations"
+      ? "Operations Officer"
+      : user.tenantRole === "finance"
+        ? "Finance Officer"
+        : user.tenantRole === "station_agent"
+          ? "Station Manager"
+          : user.tenantRole === "rider"
+            ? "Rider"
+            : user.tenantRole === "driver"
+              ? "Driver"
+              : user.tenantRole === "viewer"
+                ? "Auditor"
+                : "Operations Officer";
+  const roleGroups = action === "view"
+    ? defaultRolePermissions[role] ?? []
+    : defaultRoleWritePermissions[role] ?? [];
+  return roleGroups.includes(module.groupKey);
+}
+
+export function firstAccessibleTenantModule(user: AuthenticatedUser) {
+  for (const group of moduleGroups) {
+    if (group.standalone || (group.key === "driver-workspace" && user.tenantRole !== "driver")) {
+      continue;
+    }
+    for (const title of group.items) {
+      const module = modules.find((entry) => entry.groupKey === group.key && entry.title === title);
+      if (module && hasTenantModulePermission(user, module.key, "view")) return module;
+    }
+  }
+  return null;
 }
 
 export function tenantResourceActionsForScope(resourceKey: string, stationLevel: boolean) {

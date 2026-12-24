@@ -47,6 +47,7 @@ export async function loadTenantWorkspace(
   const stationQueryValues = [stationScoped, stationAssignment?.id ?? null];
   const [
     stationsResult,
+    destinationStationsResult,
     shipmentsResult,
     eventsResult,
     manifestsResult,
@@ -80,6 +81,11 @@ export async function loadTenantWorkspace(
        GROUP BY s.id
        ORDER BY s.name`,
       stationQueryValues,
+    ),
+    database.query(
+      `SELECT name, status
+       FROM stations
+       ORDER BY name`,
     ),
     database.query(
       `SELECT
@@ -359,13 +365,7 @@ export async function loadTenantWorkspace(
          ) AS available
        FROM vehicles vehicle
        LEFT JOIN module_records driver_employee ON driver_employee.id = vehicle.driver_employee_id
-       WHERE NOT $1::BOOLEAN
-          OR COALESCE(driver_employee.fields->>'location', '') = (
-            SELECT name FROM stations WHERE id = $2
-          )
-          OR vehicle.route_group = (SELECT name FROM stations WHERE id = $2)
        ORDER BY vehicle.registration`,
-      stationQueryValues,
     ),
   ]);
 
@@ -396,6 +396,10 @@ export async function loadTenantWorkspace(
     status: row.status === "busy" ? "Busy" : row.status === "closed" ? "Closed" : "Open",
     operatingHours: row.operating_hours ?? "Hours not configured",
     mpesaTill: row.mpesa_till_reference ?? undefined,
+  }));
+  const destinationStations = destinationStationsResult.rows.map((row) => ({
+    name: row.name,
+    status: row.status === "busy" ? "Busy" : row.status === "closed" ? "Closed" as const : "Open" as const,
   }));
 
   const shipments: Shipment[] = shipmentsResult.rows.map((row) => ({
@@ -611,6 +615,9 @@ export async function loadTenantWorkspace(
       || (!canView("All Stations") && !canView("Station Overview"))
       ? []
       : stations,
+    destinationStations: driverScoped || !canView("Shipments & Consignments")
+      ? []
+      : destinationStations,
     shipments: driverScoped || !canView("Shipments & Consignments") ? [] : shipments,
     notices: driverScoped
       || (!isStationLevelUser(user) && !canView("Notification Settings"))

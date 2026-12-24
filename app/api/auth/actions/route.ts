@@ -81,7 +81,7 @@ export async function POST(request: Request) {
     if (!authenticated) return apiJson({ error: "Email or password is incorrect." }, 401);
     return apiJson({
       redirectTo: tenantIdentifier
-        ? `/${authenticated.tenantPublicId}/business-intelligence`
+        ? `/${authenticated.tenantPublicId}`
         : "/access",
     });
   }
@@ -107,7 +107,7 @@ export async function POST(request: Request) {
     if (!selected) {
       return apiJson({ error: "That organization is no longer available to your account.", redirectTo: "/access?error=workspace-unavailable" }, 409);
     }
-    return apiJson({ redirectTo: `/${tenantPublicId}/business-intelligence` });
+    return apiJson({ redirectTo: `/${tenantPublicId}` });
   }
 
   if (action === "register-organization") {

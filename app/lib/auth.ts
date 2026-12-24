@@ -119,6 +119,21 @@ async function insertSession(
   return { token, expiresAt };
 }
 
+export async function createSessionForUser(
+  client: PoolClient,
+  userId: string,
+  tenantId: string,
+) {
+  return insertSession(client, userId, tenantId);
+}
+
+export async function setUserSessionCookie(session: {
+  token: string;
+  expiresAt: Date;
+}) {
+  await setSessionCookie(session.token, session.expiresAt);
+}
+
 export async function isBootstrapAvailable() {
   const result = await getMasterDatabase().query<{
     user_count: string;

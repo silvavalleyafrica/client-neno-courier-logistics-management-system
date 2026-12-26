@@ -2746,10 +2746,13 @@ select:focus-visible {
   position: fixed;
   inset: 0;
   background: #17233c66;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   display: grid;
   place-items: center;
   z-index: 50;
   padding: 18px;
+  animation: modal-backdrop-enter 180ms ease-out both;
 }
 .modal-card {
   background: white;
@@ -2759,6 +2762,32 @@ select:focus-visible {
   padding: 0px;
   max-height: calc(100vh - 36px);
   overflow: hidden;
+  animation: modal-card-enter 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  transform-origin: center;
+}
+@keyframes modal-backdrop-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes modal-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .modal-backdrop,
+  .modal-card {
+    animation: none;
+  }
 }
 .modal-heading {
   display: flex;
@@ -7628,8 +7657,11 @@ body {
   position: absolute;
   z-index: 60;
   top: calc(100% + 9px);
-  right: 0;
-  width: min(390px, calc(100vw - 32px));
+  right: auto;
+  left: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 8px;
   border: 1px solid #e6e6e2;
   border-radius: 12px;
@@ -13594,7 +13626,7 @@ html[data-theme="dark"] .shipment-custom-select-empty {
   color-scheme: dark;
 }
 .app-shell.theme-dark :is(input, textarea, select)::placeholder {
-  color: #71717a !important;
+  color: #a1a1aa !important;
 }
 .app-shell.theme-dark .global-search {
   border-color: var(--theme-border);
@@ -14646,4 +14678,342 @@ html[data-theme="dark"] .shipment-custom-select-empty {
   .connected-device-details {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+html[data-theme="dark"] {
+  --ink: #e4e4e7;
+  --muted: #a1a1aa;
+  --faint: #85858f;
+  --line: #303036;
+  --canvas: #09090b;
+  --theme-page: #09090b;
+  --theme-surface: #111113;
+  --theme-surface-raised: #18181b;
+  --theme-surface-hover: #232327;
+  --theme-border: #303036;
+  --theme-text: #f4f4f5;
+  --theme-muted: #a1a1aa;
+  --theme-chart-neutral: #424249;
+  color-scheme: dark;
+  background: var(--theme-page);
+  color: var(--theme-text);
+}
+html[data-theme="dark"] body {
+  background: var(--theme-page);
+  color: var(--theme-text);
+}
+html[data-theme="dark"] .app-shell,
+html[data-theme="dark"] .standalone-portal-page {
+  color: var(--theme-text);
+}
+html[data-theme="dark"] .app-shell
+  :not([class*="status-badge"])
+  :not([class*="button-primary"])
+  :not([class*="success"])
+  :not([class*="danger"])
+  :not([class*="error"])
+  :not([class*="warning"])
+  :not([class*="connected"])
+  :not([class*="active"])
+  :not([aria-invalid="true"]) {
+  border-color: var(--theme-border) !important;
+}
+html[data-theme="dark"] :is(
+  .workflow-state-pill,
+  .pagination-button,
+  .search-field,
+  .platform-audit-search,
+  .data-table-footer,
+  .table-pagination,
+  .table-toolbar,
+  .shipment-queue-panel .dispatch-driver-summary
+) {
+  border-color: var(--theme-border);
+  background-color: var(--theme-surface-raised);
+  color: #d4d4d8;
+}
+html[data-theme="dark"] .workflow-state-pill svg {
+  color: #a1a1aa;
+}
+html[data-theme="dark"] .table-pagination {
+  border-top-color: var(--theme-border);
+  color: var(--theme-muted);
+}
+html[data-theme="dark"] .table-pagination strong,
+html[data-theme="dark"] .page-count {
+  color: #d4d4d8;
+}
+html[data-theme="dark"] .pagination-button:disabled {
+  border-color: var(--theme-border);
+  background: var(--theme-surface);
+  color: #85858f;
+}
+html[data-theme="dark"] .table-empty-state strong {
+  color: var(--theme-text);
+}
+html[data-theme="dark"] .table-empty-state > span:not(.table-empty-state-icon) {
+  color: var(--theme-muted);
+}
+html[data-theme="dark"] .table-empty-state-icon {
+  border-color: var(--theme-border);
+  background: var(--theme-surface-hover);
+  color: #9acb74;
+}
+html[data-theme="dark"] :is(
+  .table-note,
+  .workflow-note,
+  .panel-heading p,
+  .shipment-queue-heading p
+) {
+  color: var(--theme-muted) !important;
+}
+html[data-theme="dark"] :is(hr, .table-pagination, .data-table-footer) {
+  border-color: var(--theme-border);
+}
+html[data-theme="dark"] .shipment-queue-panel .dispatch-driver-summary strong {
+  color: var(--theme-text);
+}
+html[data-theme="dark"] .shipment-queue-panel .dispatch-driver-summary small {
+  color: var(--theme-muted);
+}
+html[data-theme="dark"] :is(.load-track, .metric-bottom) {
+  background-color: var(--theme-surface-hover);
+}
+html[data-theme="dark"] .route-detail strong,
+html[data-theme="dark"] .route-percent,
+html[data-theme="dark"] .analytics-status-row > strong,
+html[data-theme="dark"] .donut-side b {
+  color: #e4e4e7;
+}
+html[data-theme="dark"] :is(
+  .route-detail span,
+  .route-rank,
+  .chart-y-labels,
+  .chart-x-labels,
+  .chart-legend,
+  .analytics-legend,
+  .donut-side > div,
+  .donut-center span,
+  .status-foot
+) {
+  color: var(--theme-muted);
+}
+html[data-theme="dark"] .chart-grid-lines i {
+  border-top-color: var(--theme-border);
+}
+html[data-theme="dark"] .app-shell :is(.route-performance, .metric-bottom),
+.app-shell.theme-dark :is(.route-performance, .metric-bottom) {
+  border-color: var(--theme-border) !important;
+}
+html[data-theme="dark"] .app-shell .shipment-optional-details,
+.app-shell.theme-dark .shipment-optional-details {
+  border-top-color: var(--theme-border) !important;
+}
+html[data-theme="dark"] .app-shell .shipment-optional-details summary,
+.app-shell.theme-dark .shipment-optional-details summary {
+  color: var(--theme-muted);
+}
+html[data-theme="dark"] .app-shell .donut-center,
+.app-shell.theme-dark .donut-center {
+  background: var(--theme-surface-raised);
+}
+html[data-theme="dark"] .app-shell :is(.route-detail strong, .route-percent, .analytics-status-row > strong, .route-bar-label strong, .chart-summary strong, .donut-center strong),
+.app-shell.theme-dark :is(.route-detail strong, .route-percent, .analytics-status-row > strong, .route-bar-label strong, .chart-summary strong, .donut-center strong) {
+  color: var(--theme-text) !important;
+}
+html[data-theme="dark"] .app-shell :is(.route-detail span, .route-rank, .route-bar-label, .empty-chart, .metric-bottom, .metric-detail-link, .chart-y-labels, .chart-x-labels, .chart-legend, .analytics-legend, .summary-label, .summary-caption, .donut-side > div, .donut-center span, .status-foot),
+.app-shell.theme-dark :is(.route-detail span, .route-rank, .route-bar-label, .empty-chart, .metric-bottom, .metric-detail-link, .chart-y-labels, .chart-x-labels, .chart-legend, .analytics-legend, .summary-label, .summary-caption, .donut-side > div, .donut-center span, .status-foot) {
+  color: var(--theme-muted) !important;
+}
+html[data-theme="dark"] .app-shell .shipment-form-section,
+.app-shell.theme-dark .shipment-form-section {
+  border-color: var(--theme-border) !important;
+  background: var(--theme-surface-raised) !important;
+  color: var(--theme-text);
+}
+html[data-theme="dark"] .app-shell .shipment-form-section legend,
+html[data-theme="dark"] .app-shell .shipment-form-section .form-grid label,
+html[data-theme="dark"] .app-shell .phone-number-field,
+html[data-theme="dark"] .app-shell .shipment-custom-select-label,
+.app-shell.theme-dark .shipment-form-section legend,
+.app-shell.theme-dark .shipment-form-section .form-grid label,
+.app-shell.theme-dark .phone-number-field,
+.app-shell.theme-dark .shipment-custom-select-label {
+  color: var(--theme-text) !important;
+}
+html[data-theme="dark"] .app-shell :is(.shipment-wizard-progress, .phone-number-controls),
+.app-shell.theme-dark :is(.shipment-wizard-progress, .phone-number-controls) {
+  border-color: var(--theme-border) !important;
+  background: var(--theme-surface) !important;
+  color: var(--theme-muted);
+}
+html[data-theme="dark"] .app-shell .shipment-wizard-progress li:not(:last-child)::after,
+.app-shell.theme-dark .shipment-wizard-progress li:not(:last-child)::after {
+  background: var(--theme-border);
+}
+html[data-theme="dark"] .app-shell :is(.shipment-wizard-status, .shipment-wizard-marker),
+.app-shell.theme-dark :is(.shipment-wizard-status, .shipment-wizard-marker) {
+  border-color: var(--theme-border);
+  background: var(--theme-surface-raised);
+  color: var(--theme-muted);
+}
+html[data-theme="dark"] .app-shell .shipment-wizard-progress li,
+html[data-theme="dark"] .app-shell .shipment-wizard-progress li > small,
+html[data-theme="dark"] .app-shell .shipment-wizard-progress li strong,
+.app-shell.theme-dark .shipment-wizard-progress li,
+.app-shell.theme-dark .shipment-wizard-progress li > small,
+.app-shell.theme-dark .shipment-wizard-progress li strong {
+  color: #b4b4bc;
+}
+html[data-theme="dark"] .app-shell .shipment-wizard-progress li.active,
+html[data-theme="dark"] .app-shell .shipment-wizard-progress li.complete,
+html[data-theme="dark"] .app-shell .shipment-wizard-progress li.active strong,
+html[data-theme="dark"] .app-shell .shipment-wizard-progress li.complete strong,
+.app-shell.theme-dark .shipment-wizard-progress li.active,
+.app-shell.theme-dark .shipment-wizard-progress li.complete,
+.app-shell.theme-dark .shipment-wizard-progress li.active strong,
+.app-shell.theme-dark .shipment-wizard-progress li.complete strong {
+  color: #a7e5bb;
+}
+html[data-theme="dark"] .app-shell :is(.shipment-submission-message, .employee-platform-access-toggle, .employee-resource-permissions, .employee-resource-search, .platform-access-dialog),
+.app-shell.theme-dark :is(.shipment-submission-message, .employee-platform-access-toggle, .employee-resource-permissions, .employee-resource-search, .platform-access-dialog) {
+  border-color: var(--theme-border) !important;
+  background: var(--theme-surface-raised) !important;
+  color: var(--theme-text);
+}
+html[data-theme="dark"] .app-shell :is(.shipment-submission-message strong, .employee-platform-access-copy strong, .employee-resource-permissions h3, .platform-access-header h2),
+.app-shell.theme-dark :is(.shipment-submission-message strong, .employee-platform-access-copy strong, .employee-resource-permissions h3, .platform-access-header h2) {
+  color: var(--theme-text) !important;
+}
+html[data-theme="dark"] .app-shell :is(.shipment-submission-message > span:last-child, .employee-platform-access-copy small, .employee-access-role-field .form-field-hint, .employee-resource-permissions p, .employee-resource-search, .employee-resource-search-count, .employee-resource-permissions .employee-resource-empty),
+.app-shell.theme-dark :is(.shipment-submission-message > span:last-child, .employee-platform-access-copy small, .employee-access-role-field .form-field-hint, .employee-resource-permissions p, .employee-resource-search, .employee-resource-search-count, .employee-resource-permissions .employee-resource-empty) {
+  color: var(--theme-muted) !important;
+}
+html[data-theme="dark"] .app-shell .shipment-submission-spinner,
+.app-shell.theme-dark .shipment-submission-spinner {
+  border-color: #3a3a40;
+  border-top-color: #86bd4e;
+}
+html[data-theme="dark"] .app-shell .global-search.is-open,
+.app-shell.theme-dark .global-search.is-open {
+  border-color: var(--theme-border);
+  background: var(--theme-surface);
+  box-shadow: 0 0 0 3px rgb(134 189 78 / 12%);
+}
+html[data-theme="dark"] .app-shell :is(.global-search-heading, .global-search-result, .global-search-empty),
+.app-shell.theme-dark :is(.global-search-heading, .global-search-result, .global-search-empty) {
+  color: var(--theme-muted);
+}
+html[data-theme="dark"] .app-shell :is(.global-search-result-copy strong, .global-search-empty strong),
+.app-shell.theme-dark :is(.global-search-result-copy strong, .global-search-empty strong) {
+  color: var(--theme-text);
+}
+html[data-theme="dark"] .app-shell :is(.global-search-heading kbd, .global-search-result-icon),
+.app-shell.theme-dark :is(.global-search-heading kbd, .global-search-result-icon) {
+  border-color: var(--theme-border);
+  background: var(--theme-surface-hover);
+  color: var(--theme-muted);
+}
+html[data-theme="dark"] .app-shell .global-search-result:hover,
+html[data-theme="dark"] .app-shell .global-search-result:focus-visible,
+.app-shell.theme-dark .global-search-result:hover,
+.app-shell.theme-dark .global-search-result:focus-visible {
+  background: var(--theme-surface-hover);
+}
+html[data-theme="dark"] .app-shell .global-search-footer,
+.app-shell.theme-dark .global-search-footer {
+  border-color: var(--theme-border);
+  color: var(--theme-muted);
+}
+html[data-theme="dark"] .app-shell .workspace-skeleton-bar,
+html[data-theme="dark"] .workspace-skeleton-bar,
+.app-shell.theme-dark .workspace-skeleton-bar {
+  background: linear-gradient(100deg, #232327 20%, #303036 38%, #232327 56%);
+  background-size: 220% 100%;
+}
+html[data-theme="dark"] .app-shell :is(.workspace-skeleton-card, .workspace-skeleton-table),
+html[data-theme="dark"] :is(.workspace-skeleton-card, .workspace-skeleton-table),
+.app-shell.theme-dark :is(.workspace-skeleton-card, .workspace-skeleton-table) {
+  border-color: var(--theme-border);
+  background: var(--theme-surface);
+}
+html[data-theme="dark"] .app-shell :is(.workspace-skeleton-tabs span, .workspace-skeleton-toolbar span, .workspace-skeleton-table-head),
+html[data-theme="dark"] :is(.workspace-skeleton-tabs span, .workspace-skeleton-toolbar span, .workspace-skeleton-table-head),
+.app-shell.theme-dark :is(.workspace-skeleton-tabs span, .workspace-skeleton-toolbar span, .workspace-skeleton-table-head) {
+  background: var(--theme-surface-hover);
+}
+html[data-theme="dark"] .app-shell .workspace-skeleton-row,
+html[data-theme="dark"] .workspace-skeleton-row,
+.app-shell.theme-dark .workspace-skeleton-row {
+  border-color: var(--theme-border);
+}
+html[data-theme="dark"] .app-shell :is(.auth-spinner, .platform-spin, .workspace-refresh-indicator svg),
+html[data-theme="dark"] :is(.auth-spinner, .platform-spin, .workspace-refresh-indicator svg),
+.app-shell.theme-dark :is(.auth-spinner, .platform-spin, .workspace-refresh-indicator svg) {
+  color: var(--theme-muted);
+}
+html[data-theme="dark"] .app-shell .connected-device-stat,
+.app-shell.theme-dark .connected-device-stat {
+  border-color: var(--theme-border);
+  background: var(--theme-surface);
+  box-shadow: none;
+}
+html[data-theme="dark"] .app-shell .connected-device-filters button:not(.active),
+.app-shell.theme-dark .connected-device-filters button:not(.active) {
+  color: var(--theme-muted);
+}
+html[data-theme="dark"] .app-shell .connected-device-details dt,
+.app-shell.theme-dark .connected-device-details dt {
+  color: var(--theme-muted);
+}
+html[data-theme="dark"] .app-shell :is(.connected-device-details dd, .connected-device-empty strong),
+.app-shell.theme-dark :is(.connected-device-details dd, .connected-device-empty strong) {
+  color: #d4d4d8;
+}
+html[data-theme="dark"] .app-shell .report-summary-grid,
+.app-shell.theme-dark .report-summary-grid {
+  border-color: var(--theme-border);
+}
+html[data-theme="dark"] .app-shell .report-summary-grid > div + div,
+.app-shell.theme-dark .report-summary-grid > div + div {
+  border-left-color: var(--theme-border);
+}
+html[data-theme="dark"] .app-shell .report-summary-grid span,
+html[data-theme="dark"] .app-shell .report-summary-grid small,
+.app-shell.theme-dark .report-summary-grid span,
+.app-shell.theme-dark .report-summary-grid small {
+  color: var(--theme-muted);
+}
+html[data-theme="dark"] .app-shell .report-summary-grid strong,
+.app-shell.theme-dark .report-summary-grid strong {
+  color: var(--theme-text);
+}
+html[data-theme="dark"] .app-shell .cashflow-breakdown-grid > article,
+.app-shell.theme-dark .cashflow-breakdown-grid > article {
+  border-color: var(--theme-border);
+  background: var(--theme-surface-raised);
+}
+html[data-theme="dark"] .app-shell .cashflow-breakdown-grid h3,
+.app-shell.theme-dark .cashflow-breakdown-grid h3 {
+  color: var(--theme-text);
+}
+html[data-theme="dark"] .app-shell .cashflow-category-row,
+.app-shell.theme-dark .cashflow-category-row {
+  border-top-color: var(--theme-border);
+}
+html[data-theme="dark"] .app-shell .cashflow-category-row > div,
+.app-shell.theme-dark .cashflow-category-row > div {
+  color: var(--theme-muted);
+}
+html[data-theme="dark"] .app-shell .cashflow-category-row > div strong,
+.app-shell.theme-dark .cashflow-category-row > div strong {
+  color: var(--theme-text);
+}
+html[data-theme="dark"] .app-shell .cashflow-category-row > i,
+.app-shell.theme-dark .cashflow-category-row > i {
+  background: var(--theme-surface-hover);
+}
+html[data-theme="dark"] .app-shell .cashflow-disclaimer,
+.app-shell.theme-dark .cashflow-disclaimer {
+  color: var(--theme-muted);
 }

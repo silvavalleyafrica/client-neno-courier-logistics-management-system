@@ -365,7 +365,7 @@ function AccessRoute() {
         {accessError && <p className="access-error" role="alert">{accessError}</p>}
         {(user.systemRole === "super_admin" || user.systemRole === "platform_support") && (
           <section className="access-section" aria-label="Platform services">
-            <h2>Platform services</h2>
+            <h2 className="mb-2">Platform services</h2>
             <div className="access-grid">
               {user.systemRole === "super_admin" && <Link className="access-card access-platform-card" href="/platform-admin">
                 <span className="access-card-icon"><ShieldCheck size={19} /></span>

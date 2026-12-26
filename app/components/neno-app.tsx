@@ -2314,7 +2314,7 @@ export default function NenoApp({
       {
         label: "Other statuses",
         count: shipmentMetrics.other,
-        color: "#d9deea",
+        color: "var(--theme-chart-neutral, #d9deea)",
       },
     ];
     let statusOffset = 0;
@@ -2327,7 +2327,7 @@ export default function NenoApp({
               return `${status.color} ${start}% ${statusOffset}%`;
             })
             .join(", ")})`
-        : "conic-gradient(#e9edf3 0% 100%)";
+        : "conic-gradient(var(--theme-chart-neutral, #e9edf3) 0% 100%)";
     const maxRouteCount = Math.max(
       1,
       ...shipmentMetrics.routeCounts.map(([, count]) => count),

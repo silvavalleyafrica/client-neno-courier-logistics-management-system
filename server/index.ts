@@ -6,6 +6,7 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
+import { createServer as createViteServer } from "vite";
 import { getMasterDatabase, getTenantDatabase } from "../app/lib/database";
 import { getCurrentUser } from "../app/lib/auth";
 import { withRequestContext } from "../app/lib/request-context";
@@ -84,6 +85,7 @@ async function main() {
   const app = express();
   const server = createServer(app);
   const port = Number(process.env.API_PORT ?? 3002);
+  const isProduction = process.env.NODE_ENV === "production";
   const routes = await loadApiRoutes();
   const presenceSockets = new WebSocketServer({ noServer: true, maxPayload: 2048 });
   const connectionsByUser = new Map<string, number>();
@@ -99,7 +101,6 @@ async function main() {
       return;
     }
     if (requestUrl.pathname !== "/api/tenant/presence/socket") {
-      socket.destroy();
       return;
     }
     void (async () => {
@@ -372,6 +373,16 @@ async function main() {
     }
   });
 
+  const vite = isProduction
+    ? null
+    : await createViteServer({
+        appType: "spa",
+        server: {
+          middlewareMode: true,
+          hmr: { server },
+        },
+      });
+
   app.use(express.raw({ type: () => true, limit: "10mb" }));
   app.use(async (request, response, next) => {
     if (!request.path.startsWith("/api/")) {
@@ -447,19 +458,25 @@ async function main() {
     }
   });
 
-  const staticDirectory = path.resolve(process.cwd(), "dist");
-  app.use(express.static(staticDirectory));
-  app.use((_request, response) => {
-    response.sendFile(path.join(staticDirectory, "index.html"), (error) => {
-      if (error) response.status(404).send("Application build not found. Run npm run build first.");
+  if (vite) {
+    app.use(vite.middlewares);
+  } else {
+    const staticDirectory = path.resolve(process.cwd(), "dist");
+    app.use(express.static(staticDirectory));
+    app.use((_request, response) => {
+      response.sendFile(path.join(staticDirectory, "index.html"), (error) => {
+        if (error) response.status(404).send("Application build not found. Run npm run build first.");
+      });
     });
-  });
+  }
 
-  const host = process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1";
-  server.listen(port, host, () => {
+  server.listen(port, "0.0.0.0", () => {
     console.log(`Cargo360 API and web server listening on port ${port}.`);
   });
-  server.on("close", () => clearInterval(presenceHeartbeat));
+  server.on("close", () => {
+    clearInterval(presenceHeartbeat);
+    void vite?.close();
+  });
 }
 
 main().catch((error: unknown) => {

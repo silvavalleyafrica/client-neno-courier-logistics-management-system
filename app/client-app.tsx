@@ -253,10 +253,10 @@ function HomeRoute() {
 
 function AuthCard({ children }: { children: ReactNode }) {
   return (
-    <>
-      <main className="auth-page">{children}</main>
+    <main className="auth-page auth-page-with-footer">
+      <div className="auth-page-content">{children}</div>
       <p className="auth-page-footer">Cargo360 · Silva Valley Technologies</p>
-    </>
+    </main>
   );
 }
 
@@ -440,7 +440,7 @@ function OrganizationLoginRoute() {
         <Brand />
         <div className="organization-login-context">
           <span className="organization-login-icon"><Building2 size={18} /></span>
-          <span><small>ORGANIZATION WORKSPACE</small><strong>{tenant.name}</strong><code>/{tenant.publicId}</code></span>
+          <span><small>ORGANIZATION WORKSPACE</small><strong>{tenant.name}</strong></span>
         </div>
         {pending || suspended ? (
           <>
@@ -458,7 +458,7 @@ function OrganizationLoginRoute() {
             <div className="auth-heading">
               <span className="auth-kicker"><KeyRound size={15} /> SECURE ORGANIZATION SIGN IN</span>
               <h1 id="auth-title">Sign in to {tenant.name}</h1>
-              <p>Your sign-in is scoped to this organization&apos;s private courier workspace.</p>
+              <p>Sign in with your organization account to continue.</p>
             </div>
             <LoginForm tenantIdentifier={tenant.publicId} />
             <p className="auth-security-note">Access is isolated to {tenant.name}. Use your organization&apos;s workspace URL when signing in.</p>

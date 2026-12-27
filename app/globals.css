@@ -8462,12 +8462,26 @@ body {
 
 .auth-page {
   min-height: 100vh;
+  min-height: 100svh;
   display: grid;
   place-items: center;
   padding: 36px 20px 20px;
   background:
     radial-gradient(ellipse at 12% 18%, #e8eee4 0, transparent 34%),
     radial-gradient(ellipse at 88% 82%, #eceee9 0, transparent 30%), #f6f7f4;
+}
+.auth-page-with-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+}
+.auth-page-content {
+  display: grid;
+  width: 100%;
+  flex: 1 0 auto;
+  place-items: center;
 }
 .auth-card {
   width: min(100%, 460px);
@@ -8749,12 +8763,15 @@ body {
   text-decoration: underline;
 }
 .auth-page-footer {
-  position: absolute;
-  bottom: 17px;
-  margin: 0;
+  width: 100%;
+  flex: 0 0 auto;
+  margin: 16px 0 0;
+  padding: 0 10px;
   color: #96988f;
   font-size: 10px;
   letter-spacing: 0.3px;
+  line-height: 1.5;
+  text-align: center;
 }
 .access-page {
   min-height: 100vh;
@@ -9052,6 +9069,10 @@ body {
 @media (max-width: 520px) {
   .auth-page {
     padding: 20px 14px 44px;
+  }
+  .auth-page-with-footer {
+    min-height: 100svh;
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
   }
   .auth-card {
     padding: 28px 22px;

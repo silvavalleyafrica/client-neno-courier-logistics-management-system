@@ -68,6 +68,9 @@ function getDatabasePool(envKey: string) {
     connectionTimeoutMillis: 10000,
     application_name: "neno-courier",
   });
+  pool.on("error", (error: Error) => {
+    console.error("Unexpected idle database connection error:", error.message);
+  });
   pools.set(envKey, pool);
   return pool;
 }

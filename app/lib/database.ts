@@ -9,6 +9,9 @@ const tenantMigrationVersions = [
   "002_operational_support",
   "003_vehicle_driver_details",
   "004_vehicle_employee_driver",
+  "005_inventory_ledger",
+  "006_employee_email_unique",
+  "007_mobile_station_scans",
 ];
 
 function databaseIdentity(connectionString: string) {

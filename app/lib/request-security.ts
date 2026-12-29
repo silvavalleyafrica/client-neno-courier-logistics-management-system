@@ -10,10 +10,6 @@ export function isSameOriginRequest(request: Request) {
   }
   const requestOrigin = new URL(request.url);
   const host = request.headers.get("host");
-  const protocol = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
   if (host) requestOrigin.host = host;
-  if (protocol === "http" || protocol === "https") {
-    requestOrigin.protocol = `${protocol}:`;
-  }
   return providedOrigin.origin === requestOrigin.origin;
 }

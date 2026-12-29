@@ -142,11 +142,7 @@ export async function requireTenantApiContext(
     if (origin) {
       const requestOrigin = new URL(request.url);
       const host = request.headers.get("host");
-      const protocol = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
       if (host) requestOrigin.host = host;
-      if (protocol === "http" || protocol === "https") {
-        requestOrigin.protocol = `${protocol}:`;
-      }
 
       let providedOrigin: URL;
       try {
@@ -161,6 +157,7 @@ export async function requireTenantApiContext(
   }
 
   const database = getTenantDatabase(user.tenantSlug);
+  const isMobileEndpoint = new URL(request.url).pathname.startsWith("/api/mobile/v1/");
   const isStationNotificationReadRequest = isStationLevelUser(user)
     && request.method === "PATCH"
     && new URL(request.url).pathname === "/api/tenant/notifications";
@@ -168,13 +165,17 @@ export async function requireTenantApiContext(
     if (!hasTenantPermission(user, permission)) {
       return apiJson({ error: "You do not have permission to perform this action." }, 403);
     }
-    if (isStationLevelUser(user)
+    if (!isMobileEndpoint && isStationLevelUser(user)
       && new URL(request.url).pathname !== "/api/tenant/workspace"
       && !isStationNotificationReadRequest) {
       const resource = await resourceForRequest(request, database);
       if (!resource || !tenantResourceActionsForScope(resource, true).includes(actionForRequest(request))) {
         return apiJson({ error: "You do not have permission to perform this action." }, 403);
       }
+    }
+  } else if (isMobileEndpoint) {
+    if (permission !== "workspace:read" && !hasTenantPermission(user, permission)) {
+      return apiJson({ error: "You do not have permission to perform this action." }, 403);
     }
   } else if (new URL(request.url).pathname !== "/api/tenant/workspace") {
     const resource = await resourceForRequest(request, database);

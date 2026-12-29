@@ -135,6 +135,18 @@ export async function completePasswordReset(token: string, password: string) {
       [target.user_id],
     );
     await client.query(
+      `UPDATE mobile_device_sessions SET revoked_at = NOW()
+       WHERE user_id = $1 AND revoked_at IS NULL`,
+      [target.user_id],
+    );
+    await client.query(
+      `UPDATE mobile_refresh_tokens SET revoked_at = NOW()
+       WHERE session_id IN (
+         SELECT id FROM mobile_device_sessions WHERE user_id = $1
+       ) AND revoked_at IS NULL`,
+      [target.user_id],
+    );
+    await client.query(
       `UPDATE auth_password_reset_tokens SET used_at = NOW() WHERE token_hash = $1`,
       [hashToken(token)],
     );

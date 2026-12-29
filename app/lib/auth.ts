@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import type { PoolClient } from "pg";
 import {
+  getRequestAuthorization,
   getRequestCookie,
   setResponseCookie,
 } from "./request-context";
@@ -20,6 +21,8 @@ const passwordKeyLength = 64;
 const passwordSaltLength = 16;
 const minimumPasswordLength = 12;
 const maximumPasswordLength = 128;
+const mobileAccessLifetimeSeconds = 15 * 60;
+const mobileRefreshLifetimeSeconds = 30 * 24 * 60 * 60;
 const dummySalt = "neno-courier-login-dummy-salt";
 
 export type AuthenticatedUser = {
@@ -38,6 +41,21 @@ export type AuthenticatedUser = {
   stationId: string | null;
   stationScope: "headquarters" | "station" | null;
   permissionMap: Record<string, ("view" | "create" | "update" | "delete")[]> | null;
+};
+
+type LoginUserRow = {
+  id: string;
+  full_name: string;
+  email: string;
+  password_hash: string;
+  system_role: AuthenticatedUser["systemRole"];
+  user_status: string;
+  tenant_id: string;
+  tenant_public_id: string;
+  tenant_slug: string;
+  tenant_status: string;
+  membership_role: string;
+  membership_status: string;
 };
 
 function derivePassword(password: string, salt: string) {
@@ -94,6 +112,83 @@ function makeSessionToken() {
 
 function hashSessionToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
+}
+
+function makeMobileToken() {
+  return randomBytes(32).toString("base64url");
+}
+
+async function authenticateLoginCredentials(
+  email: string,
+  password: string,
+  tenantIdentifier: string | null,
+) {
+  if (await isLoginLocked(email)) return false as const;
+
+  const result = await getMasterDatabase().query<LoginUserRow>(
+    `SELECT
+       u.id,
+       u.full_name,
+       u.email,
+       u.password_hash,
+       u.system_role,
+       u.status AS user_status,
+       t.id AS tenant_id,
+       t.public_id AS tenant_public_id,
+       t.slug AS tenant_slug,
+       t.status AS tenant_status,
+       t.role AS membership_role,
+       t.membership_status
+     FROM platform_users u
+     JOIN LATERAL (
+       SELECT
+         tenant.id,
+         tenant.public_id,
+         tenant.slug,
+         tenant.status,
+         membership.role,
+         membership.status AS membership_status
+       FROM tenants tenant
+       LEFT JOIN tenant_memberships membership
+         ON membership.user_id = u.id AND membership.tenant_id = tenant.id
+       WHERE (
+         $2::TEXT IS NULL
+         AND (
+           u.system_role IN ('super_admin', 'platform_support')
+           OR (u.system_role = 'none' AND membership.id IS NOT NULL)
+         )
+       ) OR (
+         $2::TEXT IS NOT NULL
+         AND (tenant.public_id::TEXT = $2 OR tenant.slug = $2 OR tenant.id::TEXT = $2)
+         AND tenant.status = 'active'
+         AND membership.status = 'active'
+       )
+       ORDER BY
+         CASE WHEN tenant.status = 'active' AND membership.status = 'active' THEN 0 ELSE 1 END,
+         CASE WHEN tenant.slug = 'neno-courier' THEN 0 ELSE 1 END,
+         membership.created_at
+       LIMIT 1
+     ) t ON TRUE
+     WHERE LOWER(u.email) = $1
+     LIMIT 1`,
+    [email, tenantIdentifier],
+  );
+  const user = result.rows[0];
+  const validPassword = user
+    ? await verifyPassword(password, user.password_hash)
+    : (await derivePassword(password, dummySalt), false);
+
+  if (
+    !user
+    || !validPassword
+    || user.user_status !== "active"
+    || (tenantIdentifier !== null
+      && (user.tenant_status !== "active" || user.membership_status !== "active"))
+  ) {
+    await recordFailedLogin(email);
+    return false as const;
+  }
+  return user;
 }
 
 async function setSessionCookie(token: string, expiresAt: Date) {
@@ -253,84 +348,8 @@ async function recordFailedLogin(email: string) {
 }
 
 export async function loginUser(email: string, password: string, tenantIdentifier: string | null = null) {
-  if (await isLoginLocked(email)) return false;
-
-  const result = await getMasterDatabase().query<{
-    id: string;
-    full_name: string;
-    email: string;
-    password_hash: string;
-    system_role: AuthenticatedUser["systemRole"];
-    user_status: string;
-    tenant_id: string;
-    tenant_public_id: string;
-    tenant_slug: string;
-    tenant_status: string;
-    membership_role: string;
-    membership_status: string;
-  }>(
-    `SELECT
-       u.id,
-       u.full_name,
-       u.email,
-       u.password_hash,
-       u.system_role,
-       u.status AS user_status,
-       t.id AS tenant_id,
-       t.public_id AS tenant_public_id,
-       t.slug AS tenant_slug,
-       t.status AS tenant_status,
-       t.role AS membership_role,
-       t.membership_status
-     FROM platform_users u
-     JOIN LATERAL (
-       SELECT
-         tenant.id,
-         tenant.public_id,
-         tenant.slug,
-         tenant.status,
-         membership.role,
-         membership.status AS membership_status
-       FROM tenants tenant
-       LEFT JOIN tenant_memberships membership
-         ON membership.user_id = u.id AND membership.tenant_id = tenant.id
-       WHERE (
-         $2::TEXT IS NULL
-         AND (
-           u.system_role IN ('super_admin', 'platform_support')
-           OR (u.system_role = 'none' AND membership.id IS NOT NULL)
-         )
-       ) OR (
-         $2::TEXT IS NOT NULL
-         AND (tenant.public_id::TEXT = $2 OR tenant.slug = $2 OR tenant.id::TEXT = $2)
-         AND tenant.status = 'active'
-         AND membership.status = 'active'
-       )
-       ORDER BY
-         CASE WHEN tenant.status = 'active' AND membership.status = 'active' THEN 0 ELSE 1 END,
-         CASE WHEN tenant.slug = 'neno-courier' THEN 0 ELSE 1 END,
-         membership.created_at
-       LIMIT 1
-     ) t ON TRUE
-     WHERE LOWER(u.email) = $1
-     LIMIT 1`,
-    [email, tenantIdentifier],
-  );
-  const user = result.rows[0];
-  const validPassword = user
-    ? await verifyPassword(password, user.password_hash)
-    : (await derivePassword(password, dummySalt), false);
-
-  if (
-    !user
-    || !validPassword
-    || user.user_status !== "active"
-    || (tenantIdentifier !== null
-      && (user.tenant_status !== "active" || user.membership_status !== "active"))
-  ) {
-    await recordFailedLogin(email);
-    return false;
-  }
+  const user = await authenticateLoginCredentials(email, password, tenantIdentifier);
+  if (!user) return false;
 
   const pool = getMasterDatabase();
   const client = await pool.connect();
@@ -359,10 +378,295 @@ export async function loginUser(email: string, password: string, tenantIdentifie
   };
 }
 
+export async function createMobileSessionForCredentials(input: {
+  email: string;
+  password: string;
+  tenantIdentifier: string;
+  deviceName: string;
+  appVersion: string;
+}) {
+  const user = await authenticateLoginCredentials(
+    input.email,
+    input.password,
+    input.tenantIdentifier,
+  );
+  if (!user) return null;
+
+  const sessionId = randomUUID();
+  const accessToken = makeMobileToken();
+  const refreshToken = makeMobileToken();
+  const accessExpiresAt = new Date(Date.now() + mobileAccessLifetimeSeconds * 1000);
+  const refreshExpiresAt = new Date(Date.now() + mobileRefreshLifetimeSeconds * 1000);
+  const client = await getMasterDatabase().connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `INSERT INTO mobile_device_sessions
+         (id, user_id, tenant_id, device_name, app_version, access_token_hash,
+          access_expires_at, refresh_expires_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [
+        sessionId,
+        user.id,
+        user.tenant_id,
+        input.deviceName,
+        input.appVersion,
+        hashSessionToken(accessToken),
+        accessExpiresAt,
+        refreshExpiresAt,
+      ],
+    );
+    await client.query(
+      `INSERT INTO mobile_refresh_tokens (token_hash, session_id, expires_at)
+       VALUES ($1, $2, $3)`,
+      [hashSessionToken(refreshToken), sessionId, refreshExpiresAt],
+    );
+    await client.query("DELETE FROM mobile_refresh_tokens WHERE expires_at < NOW()");
+    await client.query(
+      "DELETE FROM mobile_device_sessions WHERE revoked_at IS NOT NULL AND refresh_expires_at < NOW()",
+    );
+    await client.query("DELETE FROM auth_login_attempts WHERE email = $1", [input.email]);
+    await client.query(
+      `INSERT INTO platform_audit_events
+         (id, actor_user_id, tenant_id, event_type, entity_type, entity_id, details)
+       VALUES ($1, $2, $3, 'auth.mobile.login.succeeded', 'mobile_device_session', $4, $5::JSONB)`,
+      [
+        randomUUID(),
+        user.id,
+        user.tenant_id,
+        sessionId,
+        JSON.stringify({ deviceName: input.deviceName, appVersion: input.appVersion }),
+      ],
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  return {
+    accessToken,
+    refreshToken,
+    tokenType: "Bearer" as const,
+    expiresIn: mobileAccessLifetimeSeconds,
+    refreshExpiresAt: refreshExpiresAt.toISOString(),
+    sessionId,
+  };
+}
+
+export async function rotateMobileRefreshToken(refreshToken: string) {
+  const client = await getMasterDatabase().connect();
+  try {
+    await client.query("BEGIN");
+    const tokenResult = await client.query<{
+      session_id: string;
+      expires_at: Date;
+      used_at: Date | null;
+      revoked_at: Date | null;
+    }>(
+      `SELECT session_id, expires_at, used_at, revoked_at
+       FROM mobile_refresh_tokens
+       WHERE token_hash = $1
+       FOR UPDATE`,
+      [hashSessionToken(refreshToken)],
+    );
+    const token = tokenResult.rows[0];
+    if (!token || token.revoked_at || new Date(token.expires_at).getTime() <= Date.now()) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+
+    const sessionResult = await client.query<{
+      id: string;
+      refresh_expires_at: Date;
+      revoked_at: Date | null;
+    }>(
+      `SELECT session.id, session.refresh_expires_at, session.revoked_at
+       FROM mobile_device_sessions session
+       JOIN platform_users user_account ON user_account.id = session.user_id
+       JOIN tenants tenant ON tenant.id = session.tenant_id
+       JOIN tenant_memberships membership
+         ON membership.user_id = session.user_id AND membership.tenant_id = session.tenant_id
+       WHERE session.id = $1
+         AND user_account.status = 'active'
+         AND tenant.status = 'active'
+         AND membership.status = 'active'
+       FOR UPDATE OF session`,
+      [token.session_id],
+    );
+    const session = sessionResult.rows[0];
+    if (!session || session.revoked_at
+      || new Date(session.refresh_expires_at).getTime() <= Date.now()) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+    if (token.used_at) {
+      await client.query(
+        "UPDATE mobile_device_sessions SET revoked_at = NOW() WHERE id = $1 AND revoked_at IS NULL",
+        [session.id],
+      );
+      await client.query(
+        "UPDATE mobile_refresh_tokens SET revoked_at = NOW() WHERE session_id = $1 AND revoked_at IS NULL",
+        [session.id],
+      );
+      await client.query(
+        `INSERT INTO platform_audit_events
+           (id, tenant_id, event_type, entity_type, entity_id)
+         SELECT $1, tenant_id, 'auth.mobile.refresh_reuse_detected',
+                'mobile_device_session', id
+         FROM mobile_device_sessions WHERE id = $2`,
+        [randomUUID(), session.id],
+      );
+      await client.query("COMMIT");
+      return null;
+    }
+
+    const accessToken = makeMobileToken();
+    const nextRefreshToken = makeMobileToken();
+    const accessExpiresAt = new Date(Date.now() + mobileAccessLifetimeSeconds * 1000);
+    const nextRefreshHash = hashSessionToken(nextRefreshToken);
+    await client.query(
+      `UPDATE mobile_refresh_tokens
+       SET used_at = NOW(), replaced_by_hash = $2
+       WHERE token_hash = $1 AND used_at IS NULL`,
+      [hashSessionToken(refreshToken), nextRefreshHash],
+    );
+    await client.query(
+      `INSERT INTO mobile_refresh_tokens (token_hash, session_id, expires_at)
+       VALUES ($1, $2, $3)`,
+      [nextRefreshHash, session.id, session.refresh_expires_at],
+    );
+    await client.query(
+      `UPDATE mobile_device_sessions
+       SET access_token_hash = $2, access_expires_at = $3, last_seen_at = NOW()
+       WHERE id = $1`,
+      [session.id, hashSessionToken(accessToken), accessExpiresAt],
+    );
+    await client.query("COMMIT");
+    return {
+      accessToken,
+      refreshToken: nextRefreshToken,
+      tokenType: "Bearer" as const,
+      expiresIn: mobileAccessLifetimeSeconds,
+      refreshExpiresAt: new Date(session.refresh_expires_at).toISOString(),
+      sessionId: session.id,
+    };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function revokeMobileSession(input: {
+  accessToken?: string;
+  refreshToken?: string;
+}) {
+  const tokenHash = input.accessToken
+    ? hashSessionToken(input.accessToken)
+    : input.refreshToken
+      ? hashSessionToken(input.refreshToken)
+      : null;
+  if (!tokenHash) return false;
+  const client = await getMasterDatabase().connect();
+  try {
+    await client.query("BEGIN");
+    const sessionResult = input.accessToken
+      ? await client.query<{ id: string }>(
+        `SELECT id FROM mobile_device_sessions
+         WHERE access_token_hash = $1 AND revoked_at IS NULL
+         FOR UPDATE`,
+        [tokenHash],
+      )
+      : await client.query<{ id: string }>(
+        `SELECT session.id
+         FROM mobile_refresh_tokens refresh
+         JOIN mobile_device_sessions session ON session.id = refresh.session_id
+         WHERE refresh.token_hash = $1 AND refresh.revoked_at IS NULL
+           AND refresh.expires_at > NOW() AND session.revoked_at IS NULL
+         FOR UPDATE OF session`,
+        [tokenHash],
+      );
+    const session = sessionResult.rows[0];
+    if (!session) {
+      await client.query("ROLLBACK");
+      return false;
+    }
+    await client.query(
+      "UPDATE mobile_device_sessions SET revoked_at = NOW() WHERE id = $1",
+      [session.id],
+    );
+    await client.query(
+      "UPDATE mobile_refresh_tokens SET revoked_at = NOW() WHERE session_id = $1 AND revoked_at IS NULL",
+      [session.id],
+    );
+    await client.query(
+      `INSERT INTO platform_audit_events
+         (id, event_type, entity_type, entity_id)
+       SELECT $1, 'auth.mobile.logout', 'mobile_device_session', id
+       FROM mobile_device_sessions WHERE id = $2`,
+      [randomUUID(), session.id],
+    );
+    await client.query("COMMIT");
+    return true;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function resolveMobileSessionId(input: {
+  accessToken?: string;
+  refreshToken?: string;
+}) {
+  if (input.accessToken) {
+    const result = await getMasterDatabase().query<{ id: string }>(
+      `SELECT id FROM mobile_device_sessions
+       WHERE access_token_hash = $1 AND revoked_at IS NULL
+       LIMIT 1`,
+      [hashSessionToken(input.accessToken)],
+    );
+    return result.rows[0]?.id ?? null;
+  }
+  if (input.refreshToken) {
+    const result = await getMasterDatabase().query<{ id: string }>(
+      `SELECT session.id
+       FROM mobile_refresh_tokens refresh
+       JOIN mobile_device_sessions session ON session.id = refresh.session_id
+       WHERE refresh.token_hash = $1 AND refresh.revoked_at IS NULL
+         AND refresh.expires_at > NOW() AND session.revoked_at IS NULL
+       LIMIT 1`,
+      [hashSessionToken(input.refreshToken)],
+    );
+    return result.rows[0]?.id ?? null;
+  }
+  return null;
+}
+
+export async function touchMobileSession(accessToken: string) {
+  await getMasterDatabase().query(
+    `UPDATE mobile_device_sessions
+     SET last_seen_at = NOW()
+     WHERE access_token_hash = $1
+       AND revoked_at IS NULL
+       AND access_expires_at > NOW()
+       AND last_seen_at < NOW() - INTERVAL '1 minute'`,
+    [hashSessionToken(accessToken)],
+  );
+}
+
 export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
-  const token = getRequestCookie(sessionCookieName);
+  const authorization = getRequestAuthorization();
+  const bearerMatch = authorization?.match(/^Bearer ([A-Za-z0-9_-]{43})$/);
+  const token = bearerMatch?.[1] ?? getRequestCookie(sessionCookieName);
   if (!token) return null;
 
+  const isMobileToken = Boolean(bearerMatch);
   const result = await getMasterDatabase().query<AuthenticatedUser>(
     `SELECT
        u.id,
@@ -375,29 +679,28 @@ export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
        t.slug AS "tenantSlug",
        CASE
          WHEN m.role IS NOT NULL THEN m.role
-         WHEN s.platform_access THEN 'tenant_owner'
+         WHEN ${isMobileToken ? "FALSE" : "s.platform_access"} THEN 'tenant_owner'
          WHEN u.system_role = 'platform_support' THEN 'platform_support'
          ELSE 'viewer'
        END AS "tenantRole",
        t.status AS "tenantStatus",
        CASE
          WHEN m.status IS NOT NULL THEN m.status
-         WHEN s.platform_access THEN 'active'
+         WHEN ${isMobileToken ? "FALSE" : "s.platform_access"} THEN 'active'
          WHEN u.system_role = 'platform_support' THEN 'active'
          ELSE 'suspended'
        END AS "membershipStatus",
-       s.platform_access AS "platformAccess",
+       ${isMobileToken ? "FALSE" : "s.platform_access"} AS "platformAccess",
        m.station_id AS "stationId",
        m.station_scope AS "stationScope",
        m.permission_map AS "permissionMap"
-     FROM auth_sessions s
+     FROM ${isMobileToken ? "mobile_device_sessions" : "auth_sessions"} s
      JOIN platform_users u ON u.id = s.user_id
      LEFT JOIN tenant_memberships m
        ON m.user_id = s.user_id AND m.tenant_id = s.tenant_id
      JOIN tenants t ON t.id = s.tenant_id
-     WHERE s.token_hash = $1
+     WHERE ${isMobileToken ? "s.access_token_hash = $1 AND s.access_expires_at" : "s.token_hash = $1 AND s.expires_at"} > NOW()
        AND s.revoked_at IS NULL
-       AND s.expires_at > NOW()
        AND u.status = 'active'
        AND (
          u.system_role IN ('super_admin', 'platform_support')

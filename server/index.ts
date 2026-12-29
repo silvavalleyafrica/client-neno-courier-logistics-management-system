@@ -83,6 +83,9 @@ async function loadApiRoutes() {
 
 async function main() {
   const app = express();
+  const trustProxy = process.env.TRUST_PROXY;
+  app.set("trust proxy", trustProxy === "false" ? false : trustProxy || "loopback");
+  app.disable("x-powered-by");
   const server = createServer(app);
   const port = Number(process.env.API_PORT ?? 3002);
   const isProduction = process.env.NODE_ENV === "production";
@@ -91,6 +94,7 @@ async function main() {
   const connectionsByUser = new Map<string, number>();
   const presenceAuthRequests = new WeakMap<WebSocket, Request>();
   const presenceAuthChecks = new WeakMap<WebSocket, number>();
+  const trustProxyAddress = app.get("trust proxy fn") as (address: string, index: number) => boolean;
 
   server.on("upgrade", (request, socket, head) => {
     let requestUrl: URL;
@@ -106,14 +110,26 @@ async function main() {
     void (async () => {
       const host = request.headers.host;
       if (!host) throw new Error("invalid_host");
-      const forwardedProtocol = request.headers["x-forwarded-proto"]?.toString().split(",")[0].trim();
       const transportEncrypted = Boolean((request.socket as typeof request.socket & { encrypted?: boolean }).encrypted);
+      const proxyTrusted = Boolean(
+        request.socket.remoteAddress
+        && trustProxyAddress(request.socket.remoteAddress, 0),
+      );
+      const forwardedProtocol = proxyTrusted
+        ? request.headers["x-forwarded-proto"]?.toString().split(",")[0].trim()
+        : undefined;
       const protocol = forwardedProtocol === "https" || transportEncrypted ? "https" : "http";
+      if (isProduction && protocol !== "https") {
+        throw new Error("secure_transport_required");
+      }
       const expectedOrigin = `${protocol}://${host}`;
       const origin = request.headers.origin;
       if (origin && new URL(origin).origin !== expectedOrigin) throw new Error("invalid_origin");
       const authRequest = new Request(`${expectedOrigin}${request.url ?? "/"}`, {
-        headers: { cookie: request.headers.cookie ?? "" },
+        headers: {
+          cookie: request.headers.cookie ?? "",
+          authorization: request.headers.authorization ?? "",
+        },
       });
       const user = await withRequestContext(
         { request: authRequest, appendResponseCookie: () => undefined },
@@ -131,6 +147,7 @@ async function main() {
       if (socket.destroyed) return;
       const status = error instanceof Error && error.message === "unauthorized" ? "401 Unauthorized"
         : error instanceof Error && error.message === "connection_limit" ? "429 Too Many Requests"
+          : error instanceof Error && error.message === "secure_transport_required" ? "426 Upgrade Required"
           : "403 Forbidden";
       socket.write(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
       socket.destroy();
@@ -384,6 +401,16 @@ async function main() {
       });
 
   app.use(express.raw({ type: () => true, limit: "10mb" }));
+  app.use((request, response, next) => {
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("X-Frame-Options", "DENY");
+    response.setHeader("Referrer-Policy", "no-referrer");
+    response.setHeader("Cache-Control", "no-store");
+    if (request.secure) {
+      response.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
+    next();
+  });
   app.use(async (request, response, next) => {
     if (!request.path.startsWith("/api/")) {
       next();
@@ -412,10 +439,8 @@ async function main() {
       }
     });
 
-    const protocol = request.get("x-forwarded-proto")?.split(",")[0]?.trim()
-      ?? request.protocol;
-    const host = request.get("x-forwarded-host")?.split(",")[0]?.trim()
-      ?? request.get("host");
+    const protocol = request.protocol;
+    const host = request.get("host");
     if (!host) {
       response.status(400).json({ error: "Request host is unavailable." });
       return;

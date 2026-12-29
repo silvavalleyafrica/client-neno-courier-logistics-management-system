@@ -26,6 +26,10 @@ export function getRequestCookie(name: string) {
   return undefined;
 }
 
+export function getRequestAuthorization() {
+  return requestContext.getStore()?.request.headers.get("authorization") ?? undefined;
+}
+
 export function setResponseCookie(cookie: string) {
   const context = requestContext.getStore();
   if (!context) {

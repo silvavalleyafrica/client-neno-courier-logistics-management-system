@@ -27,7 +27,11 @@
   --brand-green-hover: #56a700;
   --brand-green-ink: #3f8000;
   --brand-green-soft: #eff8e4;
-  --orange: #c97726;
+  --brand-orange: #b0320f;
+  --brand-orange-hover: #8b2c10;
+  --brand-orange-soft: #fcebe2;
+  --brand-orange-ink: #8b2c10;
+  --orange: #b0320f;
   --sidebar: #fff;
 }
 
@@ -6206,6 +6210,111 @@ body {
 .integration-safety-note {
   font-size: 11px;
 }
+.integration-key-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 17px;
+}
+.integration-key-form > label,
+.integration-provider-setup h3 {
+  color: #526077;
+  font-size: 12px;
+  font-weight: 700;
+}
+.integration-key-form > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.integration-key-form input {
+  min-width: 180px;
+  flex: 1;
+  padding: 9px 11px;
+  border: 1px solid #dfe3eb;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.integration-key-created,
+.integration-key-error {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  margin-top: 12px;
+  border: 1px solid #dfe7fc;
+  border-radius: 7px;
+  background: #f7f9ff;
+  color: #3959b8;
+  font-size: 11px;
+}
+.integration-key-created code {
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+.integration-key-error {
+  border-color: #f3d4d4;
+  background: #fff8f8;
+  color: #a71d20;
+}
+.integration-key-list {
+  display: grid;
+  gap: 7px;
+  margin-top: 12px;
+}
+.integration-key-list > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid #edf0f5;
+  border-radius: 6px;
+}
+.integration-key-list > li > div {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+.integration-key-list strong {
+  font-size: 11px;
+}
+.integration-key-list small {
+  overflow-wrap: anywhere;
+  color: #798293;
+  font-size: 10px;
+}
+.integration-provider-setup {
+  padding-top: 12px;
+  margin-top: 14px;
+  border-top: 1px solid #edf0f5;
+}
+.integration-provider-setup > p {
+  margin-top: 5px;
+  color: #919aaa;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.integration-provider-grid li {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+  padding: 10px;
+  border: 1px solid #edf0f5;
+  border-radius: 6px;
+  background: #fcfdff;
+}
+.integration-provider-grid li strong {
+  color: #526077;
+  font-size: 11px;
+}
+.integration-provider-grid li small {
+  color: #798293;
+  font-size: 10px;
+  line-height: 1.45;
+}
+.integration-provider-grid li span {
+  color: #9aa2b0;
+  font-size: 9px;
+}
 .journal-guidance {
   gap: 13px;
   padding: 15px 17px;
@@ -8515,12 +8624,8 @@ body {
 .auth-brand-mark {
   width: 35px;
   height: 35px;
-  display: grid;
-  place-items: center;
-  border-radius: 11px;
-  background: #20211f;
-  color: #fff;
-  font-size: 19px;
+  display: block;
+  object-fit: contain;
 }
 .organization-login-context {
   display: flex;
@@ -8800,14 +8905,8 @@ body {
 .access-brand-mark {
   width: 38px;
   height: 38px;
-  display: grid;
-  place-items: center;
-  border-radius: 12px;
-  background: #20211f;
-  color: #fff;
-  font:
-    800 20px Manrope,
-    sans-serif;
+  display: block;
+  object-fit: contain;
 }
 .access-brand > span:last-child {
   display: grid;
@@ -9145,12 +9244,11 @@ body {
   height: 38px;
   display: grid;
   place-items: center;
-  border-radius: 12px;
-  background: #20211f;
-  color: #fff;
-  font:
-    800 20px Manrope,
-    sans-serif;
+}
+.platform-brand-mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 .platform-brand > span:last-child,
 .platform-admin-identity > span:last-child {
@@ -15037,4 +15135,110 @@ html[data-theme="dark"] .app-shell .cashflow-category-row > i,
 html[data-theme="dark"] .app-shell .cashflow-disclaimer,
 .app-shell.theme-dark .cashflow-disclaimer {
   color: var(--theme-muted);
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline-color: var(--brand-orange);
+}
+:where(
+  .search-field,
+  .global-search,
+  .platform-search,
+  .phone-number-controls,
+  .shipment-custom-select-search,
+  .tracking-search,
+  .public-tracking-form > div
+):focus-within {
+  border-color: var(--brand-orange);
+  box-shadow: 0 0 0 3px #b0320f26;
+}
+.app-shell .button-primary,
+.app-shell .rider-task-actions .button-primary,
+.auth-submit,
+.platform-button-primary {
+  border-color: var(--brand-orange);
+  background: var(--brand-orange);
+  color: #fff;
+}
+.app-shell .button-primary:hover,
+.app-shell .rider-task-actions .button-primary:hover,
+.auth-submit:hover:not(:disabled),
+.platform-button-primary:hover:not(:disabled) {
+  border-color: var(--brand-orange-hover);
+  background: var(--brand-orange-hover);
+}
+.app-shell.theme-dark .button-primary,
+.app-shell.theme-dark .rider-task-actions .button-primary {
+  border-color: var(--brand-orange);
+  background: var(--brand-orange);
+  color: #fff;
+}
+.app-shell.theme-dark .button-primary:hover,
+.app-shell.theme-dark .rider-task-actions .button-primary:hover {
+  border-color: var(--brand-orange-hover);
+  background: var(--brand-orange-hover);
+}
+.app-shell:not(.theme-dark):not(.sidebar-dark) .sidebar .nav-item.active,
+.app-shell:not(.theme-dark):not(.sidebar-dark) .sidebar .nav-item.active:hover {
+  background: var(--brand-orange-soft);
+  color: var(--brand-orange-ink);
+}
+.app-shell:not(.theme-dark):not(.sidebar-dark) .sidebar .nav-item.active svg {
+  color: var(--brand-orange);
+}
+.app-shell.sidebar-dark .sidebar .nav-item.active,
+.app-shell.sidebar-dark.sidebar-collapsed .nav-group-items .nav-item.active {
+  background: #3a261f;
+  box-shadow: inset 2px 0 0 #f06b39;
+  color: #f6b08a;
+}
+.app-shell.sidebar-dark .sidebar .nav-item.active svg {
+  color: #f6b08a;
+}
+.app-shell.theme-dark .sidebar .nav-item.active {
+  background: var(--theme-surface-hover);
+  box-shadow: inset 2px 0 0 #f06b39;
+  color: #f6b08a;
+}
+.app-shell.theme-dark .sidebar .nav-item.active svg {
+  color: #f6b08a;
+}
+.text-button,
+.inline-link,
+.waybill-link {
+  color: var(--brand-orange-ink);
+}
+.text-button:hover,
+.inline-link:hover,
+.waybill-link:hover {
+  color: var(--brand-orange-hover);
+}
+.auth-brand-mark,
+.access-brand-mark {
+  border-radius: 0;
+  background: transparent;
+}
+.auth-kicker,
+.access-eyebrow,
+.auth-setup-link a {
+  color: var(--brand-orange-ink);
+}
+.access-card-icon {
+  border-color: #f3d4c7;
+  background: var(--brand-orange-soft);
+  color: var(--brand-orange-ink);
+}
+.access-card-action,
+.access-card-arrow {
+  border-color: #f3d4c7;
+  background: #fdf4ef;
+  color: var(--brand-orange-ink);
+}
+.access-card-action:hover {
+  border-color: #e6b7a3;
+  background: var(--brand-orange-soft);
 }

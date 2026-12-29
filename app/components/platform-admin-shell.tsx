@@ -103,5 +103,5 @@ export function PlatformAdminShell({
 }
 
 function PlatformMark() {
-  return <span aria-hidden="true">C</span>;
+  return <img src="/cargo360-icon.svg" alt="" />;
 }

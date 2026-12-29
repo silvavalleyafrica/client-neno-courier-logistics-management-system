@@ -10,6 +10,7 @@ import {
   Eye,
   FileText,
   Filter,
+  KeyRound,
   MapPin,
   MoreHorizontal,
   Package,
@@ -24,6 +25,7 @@ import {
   FormEvent,
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -2133,7 +2135,7 @@ export default function ModuleWorkspace({
         </div>
       </div>
 
-      {isIntegration && <IntegrationReadiness />}
+      {isIntegration && <IntegrationReadiness canManage={canWrite} />}
       {isJournal && <JournalGuidance />}
 
       <section
@@ -2667,6 +2669,10 @@ function ReadOnlyModuleWorkspace({
           )}
         </div>
       </div>
+
+      {module.groupKey === "integrations" && (
+        <IntegrationReadiness canManage={canWrite} />
+      )}
 
       {isDriverDirectory || isStationStaffDirectory ? (
         <section className="panel full-table-panel">
@@ -5653,7 +5659,7 @@ function CustomerStatementsWorkspace({
 
 function readOnlyModuleHelp(module: ModuleEntry) {
   if (module.groupKey === "integrations") {
-    return "Integration credentials and provider connections are managed by the organization administrator in the server environment. This page does not accept credentials or create placeholder integration records.";
+    return "Manage shipment-read API keys here. Provider credentials and payment callbacks still require administrator-managed configuration in the server environment.";
   }
   if (module.groupKey === "administration") {
     return "User access, roles, security and system settings are managed through Workspace Settings and the platform administration tools. These controls are not represented as manual business records.";
@@ -5749,6 +5755,8 @@ export function descriptionFor(module: ModuleEntry) {
       "Use the report exports on each workspace page to download its current filtered records.",
     "Integration Overview":
       "Review integration readiness. Provider secrets and callbacks are managed outside workspace records.",
+    "API Management":
+      "Create and revoke tenant-scoped API keys for read-only shipment lookup. Each key secret is shown once.",
     Users:
       "Manage user invitations and station assignments in Workspace Settings → Team & access.",
     "Teams & Departments":
@@ -5827,7 +5835,7 @@ export function descriptionFor(module: ModuleEntry) {
     "reports-analytics":
       "Build a filterable view of business records and export the current result set.",
     integrations:
-      "Track provider setup requirements and ownership. Credentials remain server-managed.",
+      "Manage scoped shipment API keys and review provider setup prerequisites. Provider credentials remain server-managed.",
     administration:
       "Maintain administration records and configuration references.",
   };
@@ -5846,23 +5854,136 @@ export function descriptionFor(module: ModuleEntry) {
   );
 }
 
-function IntegrationReadiness() {
+type IntegrationApiKey = {
+  id: string;
+  name: string;
+  prefix: string;
+  scopes: string[];
+  status: "active" | "revoked";
+  createdAt: string;
+  lastUsedAt: string | null;
+};
+
+function IntegrationReadiness({ canManage }: { canManage: boolean }) {
+  const [keys, setKeys] = useState<IntegrationApiKey[]>([]);
+  const [keyName, setKeyName] = useState("");
+  const [newKey, setNewKey] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const providerRequirements = [
+    ["M-Pesa", "Approved Daraja account, server-held credentials, callback URL, and verified payment callbacks."],
+    ["Bulk SMS", "SMS provider account, sender identity, credentials, and delivery callback setup where supported."],
+    ["Email", "Approved sender domain and configured SMTP or email-service credentials."],
+    ["WhatsApp", "Approved business account, message templates, and configured provider access."],
+    ["Scanners & devices", "Compatible barcode scanner or supported mobile device, plus a tested station scan workflow."],
+  ];
+
+  const loadKeys = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch("/api/tenant/integrations/api-keys");
+      const payload = await response.json() as { keys?: IntegrationApiKey[]; error?: string };
+      if (!response.ok) throw new Error(payload.error ?? "Could not load API keys.");
+      setKeys(payload.keys ?? []);
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "Could not load API keys.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadKeys();
+  }, [loadKeys]);
+
+  const createKey = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    setNewKey("");
+    try {
+      const response = await fetch("/api/tenant/integrations/api-keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: keyName }),
+      });
+      const payload = await response.json() as { id?: string; name?: string; key?: string; prefix?: string; error?: string };
+      if (!response.ok || !payload.key || !payload.id || !payload.name || !payload.prefix) {
+        throw new Error(payload.error ?? "Could not create an API key.");
+      }
+      setNewKey(payload.key);
+      setKeyName("");
+      await loadKeys();
+    } catch (createError) {
+      setError(createError instanceof Error ? createError.message : "Could not create an API key.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const revokeKey = async (id: string) => {
+    setError("");
+    try {
+      const response = await fetch(`/api/tenant/integrations/api-keys?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      const payload = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(payload.error ?? "Could not revoke the API key.");
+      await loadKeys();
+    } catch (revokeError) {
+      setError(revokeError instanceof Error ? revokeError.message : "Could not revoke the API key.");
+    }
+  };
+
   return (
     <section className="panel integration-readiness">
       <div className="panel-heading">
         <div>
-          <h2>Provider configuration</h2>
+          <h2>API access and provider setup</h2>
           <p>
-            External services are configured in the server environment, not from
-            workspace records.
+            Create restricted API keys for shipment lookups. Payment, SMS, email,
+            WhatsApp, and device-provider credentials remain administrator-managed.
           </p>
         </div>
-        <ShieldCheck size={18} />
+        <KeyRound size={18} />
+      </div>
+      {canManage && <form className="integration-key-form" onSubmit={(event) => void createKey(event)}>
+        <label htmlFor="integration-key-name">New shipment read key</label>
+        <div>
+          <input id="integration-key-name" value={keyName} onChange={(event) => setKeyName(event.target.value)} maxLength={80} required placeholder="e.g. Warehouse sync" />
+          <button className="button button-primary" type="submit" disabled={saving}>{saving ? "Creating…" : "Create API key"}</button>
+        </div>
+      </form>}
+      {newKey && <div className="integration-key-created" role="status">
+        <strong>Copy this key now. It will not be shown again.</strong>
+        <code>{newKey}</code>
+        <button className="text-button" type="button" onClick={() => void navigator.clipboard.writeText(newKey)}>Copy key</button>
+      </div>}
+      {error && <p className="integration-key-error" role="alert">{error}</p>}
+      {loading ? <p className="integration-safety-note">Loading API keys…</p> : (
+        <ul className="integration-key-list">
+          {keys.map((key) => <li key={key.id}>
+            <div><strong>{key.name}</strong><small>{key.prefix}… · {key.scopes.join(", ")} · {key.status}</small></div>
+            {key.status === "active" && canManage && <button className="text-button" type="button" onClick={() => void revokeKey(key.id)}>Revoke</button>}
+          </li>)}
+          {keys.length === 0 && <li className="integration-safety-note">No API keys created yet.</li>}
+        </ul>
+      )}
+      <div className="integration-provider-setup">
+        <h3>Provider setup prerequisites</h3>
+        <p>These services are not configured by creating an API key. An administrator must supply provider access and complete environment-specific setup.</p>
+        <ul className="integration-provider-grid">
+          {providerRequirements.map(([name, requirement]) => <li key={name}>
+            <strong>{name}</strong>
+            <small>{requirement}</small>
+            <span>Administrator setup required</span>
+          </li>)}
+        </ul>
       </div>
       <p className="integration-safety-note">
-        Use these records to track ownership and setup notes only. Never enter
-        credentials here; verify provider callbacks before treating payments or
-        notifications as confirmed.
+        Keys can only read shipment status and scan history, are shown once, and
+        can be revoked here. Provider credentials are never stored in workspace
+        records; verify payment callbacks before treating a payment as confirmed.
       </p>
     </section>
   );

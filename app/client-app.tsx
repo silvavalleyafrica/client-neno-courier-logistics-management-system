@@ -261,7 +261,7 @@ function AuthCard({ children }: { children: ReactNode }) {
 }
 
 function Brand() {
-  return <div className="auth-brand"><span className="auth-brand-mark">C</span><span>Cargo360<small>BY SILVA VALLEY TECHNOLOGIES</small></span></div>;
+  return <div className="auth-brand"><img className="auth-brand-mark" src="/cargo360-icon.svg" alt="" /><span>Cargo360<small>BY SILVA VALLEY TECHNOLOGIES</small></span></div>;
 }
 
 function LoginRoute() {
@@ -352,7 +352,7 @@ function AccessRoute() {
   return (
     <main className="access-page">
       <header className="access-header">
-        <Link className="access-brand" href="/access"><span className="access-brand-mark">C</span><span><strong>Cargo360</strong><small>BY SILVA VALLEY TECHNOLOGIES</small></span></Link>
+        <Link className="access-brand" href="/access"><img className="access-brand-mark" src="/cargo360-icon.svg" alt="" /><span><strong>Cargo360</strong><small>BY SILVA VALLEY TECHNOLOGIES</small></span></Link>
         <div className="access-header-actions">
           <span className="access-user"><strong>{user.fullName}</strong><small>{user.email}</small></span>
           <AuthActionForm action="logout"><button className="access-signout" type="submit"><LogOut size={15} /> Sign out</button></AuthActionForm>
@@ -774,7 +774,7 @@ function SupportDeskRoute() {
   return (
     <div className="platform-admin-page">
       <header className="platform-admin-header">
-        <Link className="platform-brand" href="/support-desk"><span className="platform-brand-mark">C</span><span><strong>Cargo360</strong><small>SUPPORT OPERATIONS</small></span></Link>
+        <Link className="platform-brand" href="/support-desk"><span className="platform-brand-mark"><img src="/cargo360-icon.svg" alt="" /></span><span><strong>Cargo360</strong><small>SUPPORT OPERATIONS</small></span></Link>
         <div className="platform-admin-header-actions">
           <span className="platform-header-label"><LifeBuoy size={15} /> Support desk</span>
           <div className="platform-admin-identity"><span className="platform-avatar">{user.fullName.slice(0, 1).toUpperCase()}</span><span><strong>{user.fullName}</strong><small>{user.email}</small></span></div>

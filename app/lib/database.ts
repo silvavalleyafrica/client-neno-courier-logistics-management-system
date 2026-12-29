@@ -12,6 +12,7 @@ const tenantMigrationVersions = [
   "005_inventory_ledger",
   "006_employee_email_unique",
   "007_mobile_station_scans",
+  "008_external_api_keys",
 ];
 
 function databaseIdentity(connectionString: string) {
